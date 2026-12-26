@@ -1,0 +1,70 @@
+{% macro permissions(selected) %}
+<fieldset>
+  <legend>Allowed destinations</legend>
+  <label><input type="checkbox" class="all"> Select all</label>
+  {% for key, label in options.items() %}
+    <label><input type="checkbox" name="allowed" value="{{ key }}" {% if key in selected %}checked{% endif %}> {{ label }}</label>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
+<div class="devices">
+  <small>{{ saved.name }}</small>
+  <h1>Devices</h1>
+  <p>Pair each phone separately. Phones can share the same backup folders.</p>
+  {% if invite %}
+    <section class="qr" id="pairing" data-seconds="{{ remaining }}">
+      <h2>Pair {{ invite.name }}</h2>
+      {% if preview %}<p>Local preview only. Use the test link below for a camera scan.</p>{% endif %}
+      <img src="/devices/qr" alt="Private one-time HomeCloud pairing code">
+      <p class="active" id="timer">Valid for up to five minutes</p>
+      <p>Scan in HomeCloud Android. Keep this code private.</p>
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="tools">
+          <button class="secondary" name="action" value="cancel">Cancel</button>
+          <input type="hidden" name="name" value="{{ invite.name }}">
+          {% for key in invite.allowed %}<input type="hidden" name="allowed" value="{{ key }}">{% endfor %}
+          <button name="action" value="generate">Regenerate QR</button>
+        </div>
+      </form>
+    </section>
+  {% elif options %}
+    <details {% if not phones %}open{% endif %}><summary>+ Add device</summary>
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>Device name<input name="name" required maxlength="64" placeholder="My phone"></label>
+        {{ permissions(options) }}
+        <button name="action" value="generate">Generate QR code</button>
+      </form>
+    </details>
+  {% else %}
+    <a href="/storage" class="primary">Set up storage first →</a>
+  {% endif %}
+  <details id="test"><summary>Test QR code</summary>
+    <section class="qr">
+      <h2>Test your camera</h2>
+      <img src="/devices/qr?test=1" alt="QR code for https://example.com/">
+      <p>Scan with your normal camera to open <b>https://example.com/</b>. This link cannot pair a device.</p>
+    </section>
+  </details>
+  <section>
+    <h2>Registered devices ({{ phones|length }})</h2>
+    {% for key, phone in phones.items() %}
+      <details><summary>{{ phone.name }} · {{ key[:8] }}</summary>
+        <form method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="device" value="{{ key }}">
+          <label>Device name<input name="name" required maxlength="64" value="{{ phone.name }}"></label>
+          {{ permissions(phone.allowed) }}
+          <div class="tools">
+            <button name="action" value="edit">Save permissions</button>
+            <button class="remove" name="action" value="revoke" formnovalidate>Revoke access</button>
+          </div>
+        </form>
+      </details>
+    {% else %}
+      <p>No phones paired yet.</p>
+    {% endfor %}
+  </section>
+</div>
+<script src="/static/devices.js" defer></script>

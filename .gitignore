@@ -7,3 +7,6 @@ settings.json
 setup-code
 data/
 storage/
+devices.json
+devices.tmp
+settings.tmp

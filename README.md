@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — setup, dashboard and storage settings.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
+**Development build — setup, storage settings and server-side QR pairing.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
 
 ## Run locally with Docker Compose
 
@@ -38,7 +38,21 @@ HomeCloud assigns each destination a unique ID (UUID) when you save it. Existing
 | DCIM/Camera | All accessible files | Camera Roll |
 | Pictures/Screenshots | Photos only | Screenshots |
 
-To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device will track its own last successful backup time, even when rules share a destination. The phone API and transfers are still planned.
+To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device will track its own last successful backup time, even when rules share a destination. Pairing and destination discovery are available for client development. Android scanning and transfers are still planned.
+
+### Devices and QR pairing
+
+Open **Devices → Test QR code** to scan a harmless link to https://example.com/ with a normal camera. This does not register a phone. HomeCloud generates both types of QR locally.
+
+To enrol a phone, use **Add device**, enter a friendly name and choose destinations. All current destinations start selected. New destinations added later require an explicit permission change. Generate a fresh code for each phone. Multiple phones may share a destination. Expand a registered device to rename it, change permissions or revoke access without affecting files or other devices.
+
+Treat the pairing QR like a temporary password. Whoever redeems it first gains the selected access. It expires after five minutes, cancellation, regeneration, successful redemption or worker restart. Keep the single-worker configuration. Pending codes live in memory and registered devices persist in the private configuration directory in `devices.json`.
+
+**Client protocol** (HTTPS only)
+
+1. Configure a reachable LAN IPv4 address and published port. The QR encodes JSON with `v`, `server`, `name`, `url`, `sha256` and `code`. Verify the server certificate against the scanned SHA-256 fingerprint of its DER bytes before sending anything. A host-only address cannot be reached from a phone.
+2. POST JSON containing `code` to `/api/v1/pair`. A 201 response returns `device_id` and a private `token`. Store this credential securely. No dashboard password goes to the phone.
+3. GET `/api/v1/destinations` with an Authorization Bearer token to receive only permitted IDs and labels. Device tokens do not grant dashboard access. Upload support is pending.
 
 ### Local application tests
 

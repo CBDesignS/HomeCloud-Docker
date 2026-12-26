@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>HomeCloud · {{ 'Storage Settings' if editing else 'Dashboard' }}</title>
+  <title>HomeCloud · {{ 'Devices' if device_page else 'Storage Settings' if editing else 'Dashboard' }}</title>
   <link rel="stylesheet" href="/static/home.css">
 </head>
 <body>
@@ -16,11 +16,14 @@
 </header>
 <main class="wide">
   <nav>
-    <a href="/" {% if not editing %}aria-current="page"{% endif %}>Dashboard</a>
+    <a href="/" {% if not editing and not device_page %}aria-current="page"{% endif %}>Dashboard</a>
     <a href="/storage" {% if editing %}aria-current="page"{% endif %}>Storage Settings</a>
+    <a href="/devices" {% if device_page %}aria-current="page"{% endif %}>Devices</a>
   </nav>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% if not editing %}
+  {% if device_page %}
+    {% include "devices.html" %}
+  {% elif not editing %}
     {% for message in get_flashed_messages() %}
       <p id="saved" role="status">{{ message }}</p>
     {% endfor %}
@@ -40,7 +43,7 @@
       {% endfor %}
       <a class="primary" href="/storage">{{ 'Manage destinations' if saved.destinations else 'Set up storage' }} →</a>
     </section>
-    <p>Device pairing and file transfers are not yet available.</p>
+    <p>Manage phone access in Devices. File transfers are not yet available.</p>
   {% else %}
     <small>{{ saved.name }}</small>
     <h1>Storage Settings</h1>

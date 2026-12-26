@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from app import create_app
@@ -123,3 +124,52 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(migrated["path"], "Existing")
             self.restart()
             self.assertEqual(json.loads(settings.read_text())["destinations"][0], migrated)
+
+    def test_devices(self):
+        self.assertEqual(self.client.get("/devices").status_code, 403)
+        self.assertEqual(self.client.get("/devices/qr").status_code, 403)
+        self.login()
+        self.post("/storage", action="save", label=["Photos", "Music"],
+                  path=["Existing", "."], destination_id=["", ""])
+        a, b = [r["id"] for r in json.loads((self.config/"settings.json").read_text())["destinations"]]
+        self.assertEqual(self.client.get("/devices").data.count(b' checked'), 2)
+        self.assertIn(b"PNG", self.client.get("/devices/qr?test=1").data[:8])
+        self.assertEqual(self.post("/devices", action="generate", name="Test", allowed="bad").status_code, 400)
+
+        def invite(name, allowed):
+            self.post("/devices", action="generate", name=name, allowed=allowed)
+            with patch("devices.qr_image", side_effect=lambda text: text), \
+                 patch("devices.ssl.PEM_cert_to_DER_cert", return_value=b"test"):
+                (self.config/"cert.pem").write_text("demo")
+                return json.loads(self.client.get("/devices/qr").data)["code"]
+
+        def pair(code):
+            return self.client.post("/api/v1/pair", json={"code":code})
+
+        def allowed(phone):
+            return self.client.get("/api/v1/destinations",
+                                   headers={"Authorization":"Bearer " + phone["token"]})
+
+        old = invite("First", [a])
+        current = invite("First", [a])
+        self.assertNotEqual(old, current)
+        self.assertEqual(pair(old).status_code, 403)
+        one = pair(current).json
+        self.assertEqual(pair(current).status_code, 403)
+        two = pair(invite("Second", [a,b])).json
+        self.assertNotEqual(one["token"], two["token"])
+        self.assertNotIn(one["token"], (self.config/"devices.json").read_text())
+        self.assertEqual(allowed(one).json["destinations"], [{"id":a,"label":"Photos"}])
+        self.assertEqual(len(allowed(two).json["destinations"]), 2)
+        self.post("/devices", action="edit", device=one["device_id"], name="First", allowed=b)
+        self.assertEqual(allowed(one).json["destinations"][0]["id"], b)
+        self.post("/devices", action="revoke", device=one["device_id"])
+        self.assertEqual(allowed(one).status_code, 401)
+        cancelled = invite("Third", [a])
+        self.post("/devices", action="cancel")
+        self.assertEqual(pair(cancelled).status_code, 403)
+        expired = invite("Fourth", [a])
+        with patch("devices.time.monotonic", return_value=float("inf")):
+            self.assertEqual(pair(expired).status_code, 403)
+        self.restart()
+        self.assertEqual(allowed(two).status_code, 200)

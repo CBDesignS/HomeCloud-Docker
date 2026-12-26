@@ -1,4 +1,5 @@
 import hmac
+from devices import register_devices
 import json
 import os
 import secrets
@@ -66,6 +67,8 @@ def create_app(config_dir="/config", storage_dir="/storage"):
 
     @app.before_request
     def check_session():
+        if request.endpoint == "pair_phone":
+            return
         if request.method == "POST" and (
                 not session.get("csrf") or request.form.get("csrf") != session["csrf"]):
             abort(400)
@@ -187,7 +190,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                 elif not check_password_hash(saved["password_hash"], password) or user != saved["user"]:
                     raise ValueError("Incorrect username or password.")
                 session.clear()
-                session["admin"] = True
+                session.update(admin=True, csrf=secrets.token_hex(24))
                 return redirect("/")
             except ValueError as exc:
                 error = str(exc)
@@ -199,4 +202,5 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
                                unlocked=unlocked), 400 if error else 200
 
+    register_devices(app, config, load, save)
     return app
