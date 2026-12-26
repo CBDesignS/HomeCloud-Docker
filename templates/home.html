@@ -15,17 +15,7 @@
 <form method="post" action="/">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-  {% if saved and session.admin %}
-    <small>Server settings</small>
-    <h1>{{ saved.name }}</h1>
-    <p>Setup complete. Photo uploads are not available in this build.</p>
-    <dl>
-      <dt>Administrator</dt><dd>{{ saved.user }}</dd>
-      <dt>Backup destination</dt><dd>{{ 'Storage root' if saved.folder == '.' else saved.folder }}</dd>
-      <dt>Free space</dt><dd>{{ free }} GiB</dd>
-    </dl>
-    <button name="action" value="logout">Sign out</button>
-  {% elif not saved and not unlocked %}
+  {% if not saved and not unlocked %}
     <small>Server setup &nbsp; / &nbsp; 1 of 2</small>
     <h1>Welcome to HomeCloud</h1>
     <p>Open <code>setup-code</code> in the configuration folder on your Docker host. Paste the code below to start setup.</p>
@@ -36,26 +26,6 @@
       <small>Server setup &nbsp; / &nbsp; 2 of 2</small>
       <h1>Set up your server</h1>
       <label>Server name<input name="name" required maxlength="64" value="{{ request.form.get('name','HomeCloud') }}"></label>
-      <label for="folder">Backup folder</label>
-      <div class="picker">
-        <input id="folder" name="folder" placeholder="Storage root" value="{{ request.form.get('folder','') }}">
-        <button type="button" id="browse" aria-haspopup="dialog">Browse</button>
-      </div>
-      <p>Leave blank to use the storage root. {{ free }} GiB free.</p>
-      <dialog aria-labelledby="title">
-        <h2 id="title">Choose a backup folder</h2>
-        <button type="button" id="up">↑ Up one level</button>
-        <p id="path" aria-live="polite"></p>
-        <div id="children"></div>
-        <p id="notice" role="status"></p>
-        <div class="picker">
-          <button type="button" id="cancel">Cancel</button>
-          <button type="button" id="select">Select this folder</button>
-        </div>
-      </dialog>
-      <script src="/static/browse.js" defer></script>
-      <label>Create a subfolder <em>optional</em><input name="new" value="{{ request.form.get('new','') }}"></label>
-      <hr>
     {% else %}
       <small>Administrator</small>
       <h1>Sign in</h1>

@@ -58,29 +58,88 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
         return response
 
-    @app.get("/folders")
-    def folders():
-        if settings.exists() or not session.get("unlocked"):
+    def save(record):
+        temp = config / "settings.tmp"
+        temp.write_text(json.dumps(record), encoding="utf-8")
+        temp.replace(settings)
+
+    @app.before_request
+    def check_session():
+        if request.method == "POST" and (
+                not session.get("csrf") or request.form.get("csrf") != session["csrf"]):
+            abort(400)
+        if request.endpoint in ("folders", "storage") and not session.get("admin"):
             abort(403)
+
+    @app.route("/folders", methods=["GET", "POST"])
+    def folders():
         try:
+            if request.method == "POST":
+                name = request.form.get("new", "").strip()
+                if not name:
+                    raise ValueError("Enter a folder name.")
+                return {"path": destination(root, request.form["path"], name)}, 201
             current = existing_folder(root, request.args.get("path", ""))
             children = sorted((p.name for p in current.iterdir()
                                if safe_name(p.name) and not p.is_symlink() and p.is_dir()),
                               key=str.casefold)
             return {"children": children}
-        except (OSError, ValueError):
-            return {"error": "Cannot open that folder. Check its name and permissions."}, 400
+        except ValueError as exc:
+            return {"error": str(exc)}, 400
+        except OSError:
+            return {"error": "Cannot access this folder. Check permissions."}, 400
+
+    def load():
+        record = json.loads(settings.read_text("utf-8"))
+        if "folder" in record:
+            record["destinations"] = [{"label": "Photos", "path": record.pop("folder")}]
+        return record
+
+    def dashboard(record, editing=False, error=None):
+        free = None
+        try:
+            free = round(shutil.disk_usage(root).free / 2**30, 1)
+        except OSError:
+            error = error or "Storage is unavailable. Check the mount and permissions."
+        return render_template("dashboard.html", saved=record, editing=editing,
+                               free=free, error=error, csrf=session["csrf"]), 400 if error else 200
+
+    @app.route("/storage", methods=["GET", "POST"])
+    def storage():
+        record = load()
+        if request.method == "GET":
+            return dashboard(record, True)
+        labels = request.form.getlist("label")
+        paths = request.form.getlist("path")
+        if len(labels) != len(paths) or request.form.get("action") != "save":
+            abort(400)
+        rows = [{"label": label.strip(), "path": path} for label, path in zip(labels, paths)]
+        record["destinations"] = rows
+        try:
+            seen = set()
+            for row in rows:
+                label, path = row["label"], row["path"]
+                if not label or len(label) > 64 or label.casefold() in seen:
+                    raise ValueError("Give each destination a unique name of up to 64 characters.")
+                seen.add(label.casefold())
+                if not path:
+                    raise ValueError("Choose a folder for each destination.")
+                destination(root, "" if path == "." else path, "")
+            save(record)
+        except ValueError as exc:
+            return dashboard(record, True, str(exc))
+        except OSError:
+            return dashboard(record, True, "Cannot save changes. Check storage and settings permissions.")
+        return redirect("/storage?saved=1")
 
     @app.route("/", methods=["GET", "POST"])
     def home():
         csrf = session.setdefault("csrf", secrets.token_hex(24))
         form = request.form
-        if request.method == "POST" and form.get("csrf") != csrf:
-            abort(400)
         if request.method == "POST" and form.get("action") == "logout":
             session.clear()
             return redirect("/")
-        saved = json.loads(settings.read_text("utf-8")) if settings.exists() else None
+        saved = load() if settings.exists() else None
         unlocked = session.get("unlocked") and not saved
         error = None
         if request.method == "POST":
@@ -99,12 +158,9 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                         raise ValueError("Enter a server name and administrator username.")
                     if len(password) < 12 or password != form.get("confirm"):
                         raise ValueError("Use at least 12 characters and match both passwords.")
-                    folder = destination(root, form.get("folder", ""), form.get("new", ""))
-                    record = dict(name=name, user=user, folder=folder,
+                    record = dict(name=name, user=user, destinations=[],
                                   password_hash=generate_password_hash(password))
-                    temp = config / "settings.tmp"
-                    temp.write_text(json.dumps(record), encoding="utf-8")
-                    temp.replace(settings)
+                    save(record)
                     code.unlink(missing_ok=True)
                 elif not check_password_hash(saved["password_hash"], password) or user != saved["user"]:
                     raise ValueError("Incorrect username or password.")
@@ -116,13 +172,9 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             except OSError:
                 error = "Cannot save setup. Check the mounted directories and their permissions."
 
-        free = None
-        if unlocked or session.get("admin"):
-            try:
-                free = round(shutil.disk_usage(root).free / 2**30, 1)
-            except OSError:
-                error = "Cannot read storage. Check the mount and user permissions."
+        if saved and session.get("admin"):
+            return dashboard(saved)
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
-                               free=free, unlocked=unlocked), 400 if error else 200
+                               unlocked=unlocked), 400 if error else 200
 
     return app

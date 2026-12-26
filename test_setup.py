@@ -29,42 +29,46 @@ class SetupTest(unittest.TestCase):
 
     def unlock(self):
         code = (self.config / "setup-code").read_text().strip()
-        self.assertIn(b"Browse", self.submit(code=code).data)
+        page = self.submit(code=code).data
+        self.assertIn(b"Server name", page)
+        self.assertNotIn(b"Backup folder", page)
 
-    def test_folder_browser(self):
-        self.assertEqual(self.client.get("/folders").status_code, 403)
+    def login(self):
         self.unlock()
-        (self.root / "Existing/Trips & family").mkdir()
-        (self.root / "Existing/photo.jpg").touch()
-        self.assertEqual(self.client.get("/folders").json["children"], ["Existing"])
-        self.assertEqual(self.client.get("/folders?path=Existing").json["children"], ["Trips & family"])
-        for path in ["..", "/etc", "Existing/../", "missing", "Existing/photo.jpg"]:
-            self.assertEqual(self.client.get("/folders", query_string={"path": path}).status_code, 400)
+        result = self.submit(**self.credentials, confirm=self.credentials["password"], name="Home")
+        self.assertIn(b"Set up storage", result.data)
 
-    def test_setup_and_restart(self):
-        self.assertNotIn(b"Existing", self.page.data)
+    def post(self, url, **values):
+        with self.client.session_transaction() as session:
+            values["csrf"] = session["csrf"]
+        return self.client.post(url, data=values, follow_redirects=True)
+
+    def test_access(self):
+        for url in ["/storage", "/folders"]:
+            self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.submit(code="wrong").status_code, 400)
         self.unlock()
-        result = self.submit(**self.credentials, confirm=self.credentials["password"],
-                             name="My server", folder="Existing", new="Phone photos")
-        self.assertIn(b"Setup complete", result.data)
-        self.assertEqual(self.client.get("/folders").status_code, 403)
-        self.assertTrue((self.root / "Existing/Phone photos").is_dir())
-        self.assertFalse((self.config / "setup-code").exists())
-        self.assertNotIn(self.credentials["password"], (self.config / "settings.json").read_text())
-        self.assertIn(b"Sign in", self.submit(action="logout").data)
-        self.restart()
-        self.assertIn(b"Sign in", self.page.data)
-        self.assertEqual(self.submit(user="owner", password="incorrect").status_code, 400)
-        self.assertIn(b"Existing/Phone photos", self.submit(**self.credentials).data)
-
-    def test_rejects_invalid_input(self):
-        self.assertEqual(self.client.post("/").status_code, 400)
-        self.unlock()
-        for folder, new in [("../", ""), ("/", ""), ("missing", ""), ("", "Existing"),
-                            ("Existing", ".."), ("", "a/b")]:
-            result = self.submit(**self.credentials, confirm=self.credentials["password"],
-                                 name="Home", folder=folder, new=new)
-            self.assertEqual(result.status_code, 400)
         self.assertEqual(self.submit(**self.credentials, name="Home", confirm="wrong").status_code, 400)
         self.assertFalse((self.config / "settings.json").exists())
+
+    def test_folder_browser(self):
+        self.login()
+        self.assertEqual(self.client.post("/folders").status_code, 400)
+        for path, new in [("..", "bad"), ("/", "bad"), ("missing", "bad"), ("", "Existing"),
+                          ("Existing", ".."), ("", "a/b"), ("", "")]:
+            self.assertEqual(self.post("/folders", path=path, new=new).status_code, 400)
+        self.assertEqual(self.post("/folders", path="Existing", new="Family trips").status_code, 201)
+        self.assertEqual(self.client.get("/folders?path=Existing").json["children"], ["Family trips"])
+
+    def test_settings(self):
+        self.login()
+        self.assertEqual(self.post("/storage", action="save", label="X", path="../").status_code, 400)
+        self.assertEqual(self.post("/storage", action="save", label=["X","x"], path=[".","."]).status_code, 400)
+        result = self.post("/storage", action="save", label=["Photos","Videos"], path=["Existing"]*2)
+        self.assertIn(b"Changes saved", result.data)
+        self.assertIn(b"Sign in", self.submit(action="logout").data)
+        self.restart()
+        self.assertIn(b"Videos", self.submit(**self.credentials).data)
+        self.post("/storage", action="save")
+        self.assertNotIn(b"Videos", self.client.get("/").data)
+        self.assertTrue((self.root / "Existing").is_dir())

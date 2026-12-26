@@ -35,3 +35,36 @@ dialog h2 { margin:0 0 12px; font-size:21px }
 dialog .picker { margin-top:18px }
 #select { margin-top:6px }
 button:disabled { opacity:.5; cursor:default }
+
+.wide { max-width:940px; padding-top:24px }
+.logout,#create { padding:0; border:0; box-shadow:none }
+.logout button,.remove { background:transparent; color:#556a68; margin:0; width:auto }
+nav { display:flex; gap:24px; margin-bottom:30px; border-bottom:1px solid #cddbd7 }
+nav a { color:#556a68; font-weight:600; padding:0 0 12px; text-decoration:none }
+nav a[aria-current] { color:#106d58; border-bottom:3px solid }
+section,#settings { margin:18px 0; background:white; padding:24px; border:1px solid #dae4df; border-radius:18px }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:12px; margin-top:20px }
+.stats section { margin:0; color:#536861; font-size:14px }
+.stats b { display:block; font-size:23px; color:#153e43; margin-top:5px }
+.wide { overflow-wrap:anywhere }
+h2 { font-size:20px; margin:0 }
+.item { display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; border-bottom:1px solid #dae4df; padding:16px 0 }
+.item strong { font-size:16px }
+.primary { display:inline-block; border-radius:9px; margin-top:20px; padding:12px 18px; color:white; background:#106d58; text-decoration:none; font-weight:600 }
+.entry { display:grid; grid-template-columns:1fr 1.35fr auto auto; align-items:end; gap:10px; border-bottom:1px solid #dae4df; padding-bottom:14px }
+.secondary { margin-top:6px; background:#e2f2ec; color:#10634f; width:auto }
+.secondary:hover,#cancel:hover,#up:hover { background:#ccebe0 }
+.remove { color:#92342d }
+.remove:hover { background:#fff0ed }
+#add { margin:18px 0 10px }
+#saved { color:#106d58; font-weight:bold }
+#children button { position:relative }
+[hidden] { display:none!important }
+@media(max-width:700px) {
+  .entry { grid-template-columns:1fr auto }
+  .entry label:first-child { grid-column:1; grid-row:1 }
+  .entry .remove { grid-column:2; grid-row:1 }
+  .entry label:nth-child(2) { grid-column:1; grid-row:2 }
+  .entry button { width:100% }
+  section,#settings { padding:16px }
+}

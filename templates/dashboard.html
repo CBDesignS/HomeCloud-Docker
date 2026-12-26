@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>HomeCloud · {{ 'Storage Settings' if editing else 'Dashboard' }}</title>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+<header>
+  <strong><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#14745e"/><path d="M12 27a6 6 0 0 1-1-12 9 9 0 0 1 17 2 5 5 0 0 1 0 10H12M20 29V17m-5 5 5-5 5 5" fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round"/></svg>HomeCloud</strong>
+  <form action="/" method="post" class="logout">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="action" value="logout">Sign out</button>
+  </form>
+</header>
+<main class="wide">
+  <nav>
+    <a href="/" {% if not editing %}aria-current="page"{% endif %}>Dashboard</a>
+    <a href="/storage" {% if editing %}aria-current="page"{% endif %}>Storage Settings</a>
+  </nav>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if not editing %}
+    <small>Local server</small>
+    <h1>{{ saved.name }}</h1>
+    <div class="stats">
+      <section>Free space<b>{{ (free|string + ' GiB') if free != none else 'Unavailable' }}</b></section>
+      <section>Destinations<b>{{ saved.destinations|length }}</b></section>
+      <section>Administrator<b>{{ saved.user }}</b></section>
+    </div>
+    <section>
+      <h2>Backup destinations</h2>
+      {% for row in saved.destinations %}
+        <div class="item"><strong>{{ row.label }}</strong><span>/storage{{ '/' + row.path if row.path != '.' else '' }}</span></div>
+      {% else %}
+        <p>Choose where to save photos, videos and other files.</p>
+      {% endfor %}
+      <a class="primary" href="/storage">{{ 'Manage destinations' if saved.destinations else 'Set up storage' }} →</a>
+    </section>
+    <p>Device pairing and file transfers are not yet available.</p>
+  {% else %}
+    <small>{{ saved.name }}</small>
+    <h1>Storage Settings</h1>
+    <p>Storage root <code>/storage</code> · {{ (free|string + ' GiB free') if free != none else 'Unavailable' }}</p>
+    <form action="/storage" method="post" id="settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="action" value="save">
+      <h2>Backup destinations</h2>
+      <p>Give each destination a name, such as Camera photos or Videos. Destinations can share a folder.</p>
+      {% if request.args.get('saved') and not error %}<p id="saved" role="status">Changes saved.</p>{% endif %}
+      {% macro entry(label='', path='') %}
+        <div class="entry">
+          <label>Destination name<input name="label" maxlength="64" required placeholder="Camera photos" value="{{ label }}"></label>
+          <label>Folder<input name="path" placeholder="Choose a folder" readonly value="{{ path }}"></label>
+          <button type="button" class="secondary browse" aria-haspopup="dialog">Browse</button>
+          <button type="button" class="remove">Remove</button>
+        </div>
+      {% endmacro %}
+      <div id="rows">{% for row in saved.destinations %}{{ entry(row.label,row.path) }}{% endfor %}</div>
+      <template id="entry">{{ entry() }}</template>
+      <button type="button" class="secondary" id="add">+ Add destination</button>
+      <p>Removing a destination leaves the folder and its files untouched. A dot (.) means the storage root.</p>
+      <button>Save changes</button>
+    </form>
+    <dialog aria-labelledby="title">
+      <h2 id="title">Choose a backup folder</h2>
+      <div class="picker"><button id="up">↑ Up one level</button><button class="secondary" id="new">+ New folder</button></div>
+      <p id="path" aria-live="polite"></p>
+      <form id="create" hidden>
+        <label>New folder name<input name="new" required maxlength="255"></label>
+        <p>Creates a folder here immediately, even if you cancel selection.</p>
+        <div class="picker"><button type="button" class="secondary" id="back">Cancel</button><button>Create folder</button></div>
+      </form>
+      <div id="children"></div>
+      <p id="notice" role="status"></p>
+      <div class="picker" id="actions"><button id="cancel">Cancel</button><button id="select">Select this folder</button></div>
+    </dialog>
+    <script src="/static/browse.js" defer></script>
+  {% endif %}
+</main>
+</body>
+</html>

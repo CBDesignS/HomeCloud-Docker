@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — first-run setup only.** This version creates an administrator account, saves the server name and destination, and shows a signed-in summary. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
+**Development build — setup, dashboard and storage settings.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
 
 ## Run locally with Docker Compose
 
@@ -17,9 +17,15 @@ HomeCloud is a one-way photo and video backup service for Android phones and a D
 
 The container generates a self-signed certificate on first start. Before entering any information, compare the SHA-256 certificate fingerprint shown by your browser with the one printed by `docker compose logs homecloud`. Stop if they differ. The certificate is valid for one year and tied to the configured address. Replace both `cert.pem` and `key.pem` in the private configuration directory while stopped if the address changes or the certificate expires.
 
-Open the HTTPS address and enter the code from `setup-code` in the configuration directory. Choose a server name, enter a relative path to an existing folder or leave it blank for the storage root, and optionally create one subfolder. Set the administrator username and a password of at least 12 characters.
+Open the HTTPS address and enter the code from `setup-code` in the configuration directory. Choose a server name, administrator username and password of at least 12 characters.
 
 Successful setup removes the code and saves `settings.json` with a password hash. The configuration persists across container replacements. Restarting signs out existing sessions. To stop the service, run `docker compose down`. The two host directories remain in place.
+
+### Storage Settings
+
+From the dashboard, open **Storage Settings → Add destination**. Give it a unique name and click **Browse** to navigate under the mounted storage root. **New folder** creates a directory immediately and opens it. Cancelling selection does not undo folder creation. Select the folder and click **Save changes** to store the mapping. Multiple destinations can share a folder.
+
+**Remove** only removes the mapping when you save. It never deletes folders or their contents. The dashboard shows saved destinations and available space. Existing single-folder settings appear as a Photos destination.
 
 ### Local application tests
 
