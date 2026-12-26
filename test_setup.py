@@ -5,6 +5,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from app import create_app
+from bootstrap import SetupWindow
 
 
 class SetupTest(unittest.TestCase):
@@ -19,7 +20,15 @@ class SetupTest(unittest.TestCase):
         self.credentials = dict(user="owner", password="a private passphrase")
 
     def restart(self):
-        app = create_app(self.config, self.root)
+        self.logs = []
+        self.now = 0
+        def window(path):
+            self.window = SetupWindow(path, self.logs.append, lambda: self.now)
+            if self.window.timer:
+                self.addCleanup(self.window.timer.cancel)
+            return self.window
+        with patch("app.SetupWindow", window):
+            app = create_app(self.config, self.root)
         app.config.update(TESTING=True, SERVER_NAME="localhost", PREFERRED_URL_SCHEME="https")
         self.client = app.test_client()
         self.page = self.client.get("/")
@@ -30,7 +39,7 @@ class SetupTest(unittest.TestCase):
         return self.client.post("/", data=values, follow_redirects=True)
 
     def unlock(self):
-        code = (self.config / "setup-code").read_text().strip()
+        code = self.window.code.lower().replace("-", "")
         page = self.submit(code=code).data
         self.assertIn(b"Server name", page)
         self.assertNotIn(b"Backup folder", page)
@@ -173,3 +182,32 @@ class SetupTest(unittest.TestCase):
             self.assertEqual(pair(expired).status_code, 403)
         self.restart()
         self.assertEqual(allowed(two).status_code, 200)
+
+    def test_setup_rotation(self):
+        self.assertFalse((self.config / "setup-code").exists())
+        first = self.window.code
+        self.assertIn(first, self.logs[0])
+        self.assertRegex(first, r"^[A-Z2-9]{4}(-[A-Z2-9]{4}){2}$")
+        self.now = 120
+        self.assertEqual(self.submit(code=first).status_code, 400)
+        self.window.timer.cancel()
+        self.window.rotate()
+        self.addCleanup(self.window.timer.cancel)
+        self.assertNotEqual(first, self.window.code)
+        self.assertEqual(self.submit(code=first).status_code, 400)
+        second = self.window.code
+        self.unlock()
+        self.assertIsNone(self.window.claim(second))
+        self.now = 241
+        response = self.submit(name="Home", **self.credentials, confirm=self.credentials["password"])
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse((self.config / "settings.json").exists())
+
+    def test_setup_stops(self):
+        code = self.window.code
+        self.login()
+        self.window.rotate()
+        self.assertEqual(len(self.logs), 1)
+        self.assertNotIn(code, (self.config / "settings.json").read_text())
+        self.restart()
+        self.assertEqual(self.logs, [])

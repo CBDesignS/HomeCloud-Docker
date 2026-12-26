@@ -17,9 +17,15 @@ HomeCloud is a one-way photo and video backup service for Android phones and a D
 
 The container generates a self-signed certificate on first start. Before entering any information, compare the SHA-256 certificate fingerprint shown by your browser with the one printed by `docker compose logs homecloud`. Stop if they differ. The certificate is valid for one year and tied to the configured address. Replace both `cert.pem` and `key.pem` in the private configuration directory while stopped if the address changes or the certificate expires.
 
-Open the HTTPS address and enter the code from `setup-code` in the configuration directory. Choose a server name, administrator username and password of at least 12 characters.
+Open HomeCloud's container logs in Dozzle or use `docker compose logs --follow --no-log-prefix homecloud`. Use a dark background, a fixed-width font and enough width to avoid wrapping. If the text QR does not render cleanly, use the short code alongside it.
 
-Successful setup removes the code and saves `settings.json` with a password hash. The configuration persists across container replacements. Restarting signs out existing sessions. To stop the service, run `docker compose down`. The two host directories remain in place.
+- **Computer:** open the HTTPS address and enter the latest 12-character code. Hyphens are optional.
+- **Phone:** scan the latest QR with the normal camera. Open the setup link in a browser to go directly to administrator setup. This needs a reachable LAN address, not the default loopback address. Verify the certificate fingerprint before proceeding. The fragment containing the code is cleared from the address bar before submission.
+- **Both:** choose a server name, administrator username and password of at least 12 characters. Finish within two minutes of code generation. The countdown shows the time left. If it expires, use the next code. Each code unlocks just one setup session.
+
+Only an unconfigured server issues these codes. Each restart invalidates existing codes. The worker keeps the current code in memory and never writes a setup-code file. Docker logging drivers and log viewers can retain past output, including scannable codes. Restrict log access before starting the container. Anyone who sees a live code can claim the installation. Old setup-code files from earlier versions are ignored. Keep the single-worker configuration. Phone pairing is separate and still uses five-minute codes.
+
+Successful setup stops the timer and saves `settings.json` with a password hash. The configuration persists across container replacements. Restarting signs out existing sessions. To stop the service, run `docker compose down`. The two host directories remain in place.
 
 ### Storage Settings
 

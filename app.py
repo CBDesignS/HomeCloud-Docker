@@ -1,4 +1,4 @@
-import hmac
+from bootstrap import SetupWindow
 from devices import register_devices
 import json
 import os
@@ -48,10 +48,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                       SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=16384)
     config, root = Path(config_dir), Path(storage_dir)
     settings = config / "settings.json"
-    code = config / "setup-code"
-    if not settings.exists() and not code.exists():
-        with code.open("x", encoding="utf-8") as f:
-            f.write(secrets.token_urlsafe(16) + "\n")
+    setup = SetupWindow(settings)
 
     @app.after_request
     def protect(response):
@@ -165,17 +162,17 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             session.clear()
             return redirect("/")
         saved = load() if settings.exists() else None
-        unlocked = session.get("unlocked") and not saved
+        unlocked = not saved and setup.remaining(session.get("setup_ticket"))
         error = None
         if request.method == "POST":
             user = form.get("user", "").strip()
             password = form.get("password", "")
             try:
                 if saved is None and not unlocked:
-                    if not hmac.compare_digest(form.get("code", "").strip().encode(),
-                                               code.read_bytes().strip()):
-                        raise ValueError("Check the setup code in your configuration directory.")
-                    session["unlocked"] = True
+                    ticket = setup.claim(form.get("code", "").strip())
+                    if not ticket:
+                        raise ValueError("Invalid, expired or used code. Check the latest HomeCloud logs.")
+                    session["setup_ticket"] = ticket
                     return redirect("/")
                 if saved is None:
                     name = form.get("name", "").strip()
@@ -185,8 +182,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                         raise ValueError("Use at least 12 characters and match both passwords.")
                     record = dict(name=name, user=user, destinations=[],
                                   password_hash=generate_password_hash(password))
-                    save(record)
-                    code.unlink(missing_ok=True)
+                    setup.finish(session.get("setup_ticket"), lambda: save(record))
                 elif not check_password_hash(saved["password_hash"], password) or user != saved["user"]:
                     raise ValueError("Incorrect username or password.")
                 session.clear()
@@ -200,7 +196,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         if saved and session.get("admin"):
             return dashboard(saved)
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
-                               unlocked=unlocked), 400 if error else 200
+                               unlocked=not saved and setup.remaining(session.get("setup_ticket"))), 400 if error else 200
 
     register_devices(app, config, load, save)
     return app

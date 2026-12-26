@@ -4,10 +4,10 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY devices.py app.py start.sh ./
+COPY bootstrap.py devices.py app.py start.sh ./
 COPY templates/ templates/
 COPY static/ static/
 # Source archives may have been extracted with umask 077.
-RUN chmod 755 /app templates static && chmod 644 devices.py app.py start.sh templates/*.html static/*.css static/*.js
+RUN chmod 755 /app templates static && chmod 644 bootstrap.py devices.py app.py start.sh templates/*.html static/*.css static/*.js
 USER 1000:1000
 ENTRYPOINT ["sh","start.sh"]

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>HomeCloud · {{ 'Server' if saved else 'Setup' }}</title>
   <link rel="stylesheet" href="/static/home.css">
+  <script src="/static/setup.js" defer></script>
 </head>
 <body>
 <header>
@@ -18,13 +19,14 @@
   {% if not saved and not unlocked %}
     <small>Server setup &nbsp; / &nbsp; 1 of 2</small>
     <h1>Welcome to HomeCloud</h1>
-    <p>Open <code>setup-code</code> in the configuration folder on your Docker host. Paste the code below to start setup.</p>
-    <label>Setup code<input name="code" autocomplete="one-time-code" required autofocus></label>
+    <p>Open the HomeCloud logs in Docker or Dozzle. Scan the latest QR code or enter the setup code below. Both expire after two minutes.</p>
+    <label>Setup code<input name="code" placeholder="XXXX-XXXX-XXXX" autocomplete="one-time-code" required autofocus></label>
     <button>Continue &#8594;</button>
   {% else %}
     {% if not saved %}
       <small>Server setup &nbsp; / &nbsp; 2 of 2</small>
       <h1>Set up your server</h1>
+      <p id="remaining" data-ms="{{ (unlocked * 1000)|int }}"></p>
       <label>Server name<input name="name" required maxlength="64" value="{{ request.form.get('name','HomeCloud') }}"></label>
     {% else %}
       <small>Administrator</small>
