@@ -10,3 +10,5 @@ storage/
 devices.json
 devices.tmp
 settings.tmp
+activity.json
+activity.tmp

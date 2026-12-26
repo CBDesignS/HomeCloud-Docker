@@ -1,3 +1,4 @@
+from backups import register_backups
 from bootstrap import SetupWindow
 from devices import register_devices, qr_image
 import json
@@ -66,7 +67,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
 
     @app.before_request
     def check_session():
-        if request.endpoint == "pair_phone":
+        if request.endpoint == "pair_phone" or request.blueprint == "backup":
             return
         if request.method == "POST" and (
                 not session.get("csrf") or request.form.get("csrf") != session["csrf"]):
@@ -222,5 +223,6 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
                                unlocked=not saved and setup.remaining(session.get("setup_ticket"))), 400 if error else 200
 
-    register_devices(app, config, load, save)
+    authenticate = register_devices(app, config, load, save)
+    register_backups(app, root, config, load, authenticate, existing_folder, safe_name)
     return app

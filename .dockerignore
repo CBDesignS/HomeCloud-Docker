@@ -6,3 +6,4 @@
 !start.sh
 !templates/
 !static/
+!backups.py

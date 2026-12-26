@@ -144,17 +144,14 @@ def register_devices(app, config, load, save):
             write(phones)
             return {"device_id": key, "token": token}, 201
 
-    @app.get("/api/v1/destinations")
-    def destinations():
-        if not request.is_secure:
-            abort(403)
+    def authenticate():
         scheme, _, token = request.headers.get("Authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not token:
             abort(401)
         hashed = digest(token)
-        phone = next((p for p in registry().values()
-                      if hmac.compare_digest(p["token_hash"], hashed)), None)
-        if not phone:
-            abort(401)
-        return {"destinations": [{"id": row["id"], "label": row["label"]}
-                                 for row in load()["destinations"] if row["id"] in phone["allowed"]]}
+        for key, phone in registry().items():
+            if hmac.compare_digest(phone["token_hash"], hashed):
+                return key, phone
+        abort(401)
+
+    return authenticate

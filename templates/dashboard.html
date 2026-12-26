@@ -43,7 +43,18 @@
       {% endfor %}
       <a class="primary" href="/storage">{{ 'Manage destinations' if saved.destinations else 'Set up storage' }} →</a>
     </section>
-    <p>Manage phone access in Devices. File transfers are not yet available.</p>
+    <section>
+      <h2>Backup activity</h2>
+      {% for item in activity.history %}
+        <div class="item">
+          <div><strong>{{ item.filename or item.action }}</strong>
+          <p>{{ item.device }} · {{ item.folder }} · {{ item.action if item.filename else (item.count|string + ' uploaded') }}</p></div>
+          <span>{{ item.time }}</span>
+        </div>
+      {% else %}
+        <p>No transfers yet. Pair a phone in Devices to get started.</p>
+      {% endfor %}
+    </section>
   {% else %}
     <small>{{ saved.name }}</small>
     <h1>Storage Settings</h1>

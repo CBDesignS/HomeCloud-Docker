@@ -1,0 +1,86 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app import create_app
+from devices import digest
+
+
+class BackupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.config = Path(temp.name)
+        self.media = self.config / "media"
+        self.media.mkdir()
+        (self.config / "settings.json").write_text(json.dumps(dict(
+            name="Test", user="admin", password_hash="disabled",
+            destinations=[dict(id="photos", label="Photos", path=".")])))
+        self.phones = {k: dict(name=k, token_hash=digest(k), allowed=["photos"])
+                       for k in ("one", "two")}
+        self.save()
+        self.restart()
+
+    def save(self):
+        (self.config / "devices.json").write_text(json.dumps(self.phones))
+
+    def restart(self):
+        app = create_app(self.config, self.media)
+        app.config["PREFERRED_URL_SCHEME"] = "https"
+        self.client = app.test_client()
+
+    def call(self, path, phone="one", method="POST", **kwargs):
+        return self.client.open("/api/v1/" + path, method=method,
+                                headers={"Authorization": "Bearer " + phone}, **kwargs)
+
+    def check(self, name="a.jpg", rule="camera", through=100):
+        files = [dict(name=name, size=3)] if name else []
+        return self.call("files/check", json=dict(destination_id="photos", files=files,
+                                                  rule_id=rule, through_ms=through))
+
+    def upload(self, batch):
+        return self.call("files/upload", method="PUT", data=b"new",
+                         content_type="application/octet-stream",
+                         query_string=dict(batch_id=batch, name="a.jpg"))
+
+    def finish(self, batch, phone="one"):
+        return self.call("backup/complete", phone, json=dict(batch_id=batch))
+
+    def test_isolation_and_restart(self):
+        batch = self.check(None).json["batch_id"]
+        self.assertEqual(self.finish(batch, "two").status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 200)
+        self.finish(self.check(None, "videos", 80).json["batch_id"])
+        self.restart()
+        self.assertEqual(self.call("device", method="GET").json["rules"], {"camera": 100, "videos": 80})
+        self.assertEqual(self.call("device", "two", "GET").json["rules"], {})
+        self.assertEqual(self.check(through=99).status_code, 409)
+
+    def test_racing_file(self):
+        batch = self.check().json["batch_id"]
+        self.assertEqual(self.finish(batch).status_code, 409)
+        target = self.media / "a.jpg"
+        target.write_bytes(b"original")
+        self.assertEqual(self.upload(batch).json["status"], "exists")
+        self.assertEqual(target.read_bytes(), b"original")
+        self.assertEqual(self.finish(batch).json["skipped"], 1)
+
+    def test_access(self):
+        self.assertEqual(self.call("device", "bad", "GET").status_code, 401)
+        for name in ("../a.jpg", "a/b", ".hidden", "C:bad"):
+            self.assertEqual(self.check(name).status_code, 400)
+        batch = self.check().json["batch_id"]
+        self.phones["one"]["allowed"] = []
+        self.save()
+        self.assertEqual(self.upload(batch).status_code, 403)
+        self.assertFalse(list(self.media.iterdir()))
+
+    def test_disk_full(self):
+        batch = self.check().json["batch_id"]
+        with patch("backups.shutil.disk_usage") as usage:
+            usage.return_value.free = 0
+            self.assertEqual(self.upload(batch).status_code, 507)
+        self.assertEqual(self.finish(batch).status_code, 409)
+        self.assertFalse(list(self.media.iterdir()))

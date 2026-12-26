@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — setup, storage settings and server-side QR pairing.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
+**Development build — setup, storage settings and QR pairing and the HTTPS upload API.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
 
 ## Run locally with Docker Compose
 
@@ -44,7 +44,7 @@ HomeCloud assigns each destination a unique ID (UUID) when you save it. Existing
 | DCIM/Camera | All accessible files | Camera Roll |
 | Pictures/Screenshots | Photos only | Screenshots |
 
-To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device will track its own last successful backup time, even when rules share a destination. Pairing and destination discovery are available for client development. Android scanning and transfers are still planned.
+To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device tracks its own last successful backup time, even when rules share a destination. Pairing and destination discovery are available for client development. Android scanning and transfers are still planned.
 
 ### Devices and QR pairing
 
@@ -58,20 +58,43 @@ Treat the pairing QR like a temporary password. Whoever redeems it first gains t
 
 1. Configure a reachable LAN IPv4 address and published port. The QR encodes JSON with `v`, `server`, `name`, `url`, `sha256` and `code`. Verify the server certificate against the scanned SHA-256 fingerprint of its DER bytes before sending anything. A host-only address cannot be reached from a phone.
 2. POST JSON containing `code` to `/api/v1/pair`. A 201 response returns `device_id` and a private `token`. Store this credential securely. No dashboard password goes to the phone.
-3. GET `/api/v1/destinations` with an Authorization Bearer token to receive only permitted IDs and labels. Device tokens do not grant dashboard access. Upload support is pending.
+3. GET `/api/v1/destinations` with an Authorization Bearer token to receive only permitted IDs and labels. Device tokens do not grant dashboard access.
 
 ### Local application tests
 
 In a Python 3.12 virtual environment, run `python -m pip install -r requirements.txt` and `python -m unittest -v`. Tests use temporary folders and Flask's test client. They do not build or start a Docker container.
 
-## Planned backup behaviour
+## Backup API v1
+
+Use HTTPS and the paired Bearer token for all requests below except public service discovery at `GET /api/v1/status`. Paths below are relative to `/api/v1`.
+
+1. Read `GET /device` for the device ID, name, last contact, optional last backup and `rules` mapping stable rule IDs to completed cutoffs in Unix milliseconds. Use a new ID for a new rule. IDs allow 1–64 letters (ASCII), digits, underscores or hyphens.
+2. POST JSON to `/files/check` with the permitted destination ID and a capture cutoff chosen before scanning.
+
+```json
+{"destination_id":"example","rule_id":"camera","through_ms":1800000000000,
+ "files":[{"name":"IMG 001.jpg","size":12000,"modified_ms":1799999999000}]}
+```
+
+3. The response includes `batch_id` and a `files` map from filename to `exists` or `upload`. For each missing file, PUT raw bytes to `/files/upload?batch_id=...&name=...` with URL-encoded values, matching Content-Length and Content-Type `application/octet-stream`. Expect 201 for a new file or 200 for an existing file. Even different content under the same name is skipped. Use ordinary visible filenames without path separators or colons, up to 255 UTF-8 bytes. Size must be 1 byte to 64 GiB. Modification time is optional.
+4. POST `{"batch_id":"..."}` to `/backup/complete`. Only success confirms the returned `through_ms`, `uploaded` and `skipped` counts for that batch. An empty scan can also be confirmed. Retry interrupted files before completing. On a lost response, read the checkpoint again and recheck outstanding names. A fresh check replaces the phone's previous batch. Batches expire after 24 hours or server restart.
+
+Process one batch per phone at a time, up to 500 names and 512 KiB of JSON. Sort by capture time and advance only through fully covered timestamps. For a timestamp split across batches, hold the cutoff back until the last part succeeds. The client is responsible for selecting new files and supplying a safe cutoff. The server cannot tell which photos the client omitted.
+
+Storage must support hard links for atomic publication. A forced shutdown can leave hidden partial files. The single Docker worker handles one request at a time, so large uploads can delay dashboard requests. The worker timeout is 30 minutes.
+
+## PC simulation
+
+In a Python 3.12 virtual environment run `python -m pip install -r requirements-test.txt`, then `python -m unittest -v` and `python simulate_phone.py output photo1.jpg photo2.jpg photo3.jpg`. Supply three distinct sample images and a new output directory. The simulator starts a temporary HTTPS service on loopback, verifies QR pairing, permissions, interrupted uploads, retries and duplicates, then stops. Copies remain under `output/media/Camera Roll`. Keep this directory outside the repository.
+
+## Backup behaviour
 
 1. **Start from a date you choose.** Choose an earlier date to include existing photos and videos, or start from today for new captures only.
 2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each backup rule on each device has its own saved timestamp.
 3. **Check the destination filename.** If that exact name already exists in the selected folder, skip the upload. Otherwise, preserve the original filename, capitalisation, extension, file contents and embedded metadata.
 4. **Confirm the transfer.** An incomplete upload must never appear under the final filename. A failed transfer stays eligible for retry, and the saved timestamp must never advance past it. Files captured during a run remain eligible for the next one.
 
-The server will keep backup timestamps in a small settings file that survives container updates. No photo database, checksum catalogue or continuous library scan is required.
+The server keeps backup timestamps and the latest 100 activity entries in a private file named `activity.json` that survives container updates. No photo database, checksum catalogue or continuous library scan is required.
 
 ### What happens to existing files?
 
@@ -86,7 +109,7 @@ The server will keep backup timestamps in a small settings file that survives co
 
 ## Dashboard and photo browser
 
-The simple HTML dashboard will show connected devices, the last successful backup, recent uploads and available storage. Use the photo browser to check saved files and the folder controls to choose a destination, create folders, rename them or delete them manually. Renaming a folder leaves the filenames inside it unchanged.
+The dashboard shows recent uploads, completed batches and available storage. Devices shows last contact and last completed backup. Photo browsing and additional folder management are planned.
 
 HomeCloud can only browse storage made available to the container. Folder changes require both a writable mount and permission from the host filesystem. If access is denied, the dashboard will explain which action failed and leave the folder alone. The service must never elevate its privileges or change ownership to bypass permissions.
 

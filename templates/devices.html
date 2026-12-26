@@ -51,6 +51,9 @@
     <h2>Registered devices ({{ phones|length }})</h2>
     {% for key, phone in phones.items() %}
       <details><summary>{{ phone.name }} · {{ key[:8] }}</summary>
+        {% set stats = activity.phones.get(key, {}) %}
+        <p>Last contact · {{ stats.get('contact','No contact yet') }}</p>
+        <p>Last completed backup · {{ stats.get('last_backup','None yet') }}</p>
         <form method="post">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="device" value="{{ key }}">
