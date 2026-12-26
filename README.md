@@ -1,45 +1,49 @@
 # HomeCloud Docker
 
-HomeCloud is a simple, one-way backup service for photos and videos. The [Android app](https://github.com/CBDesignS/HomeCloud-Android) will send new files from a Pixel 10 to a Raspberry Pi 5 NAS running DietPi. The server will run in an ARM64 Docker container on the home LAN.
+HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Status — design only.** This repository describes the planned service. No server code has been deployed.
+**Project status — design stage.** This repository currently contains documentation only. The first release will cover setup, backup and browsing. It should be usable without requiring anyone to edit the source code or build extra features.
 
-## Where photos go
+## Set up your installation
 
-The default destination is the existing `/srv/storage/photos/Camera Roll/` folder. You can keep browsing it in Windows Explorer at `\\192.168.1.210\photos\Camera Roll`.
+The first release will separate host settings from everyday backup choices.
 
-Keep each file exactly as the phone created it, including its original name, capitalisation, extension, contents and metadata. Never rename or overwrite an existing file.
+| Where | What you configure |
+| --- | --- |
+| Docker host | Choose the host storage directory, a persistent settings directory, the web port and the user and group IDs the container runs under. |
+| First visit to the web dashboard | Name the server, create an administrator login and choose or create a backup destination inside the mounted storage. |
+| Android app | Enter the server address and port, name the device, select source folders and an allowed destination, then choose the first backup date and time. |
+
+For example, you could mount a media drive and select an existing album, or mount an empty directory and create a folder for each phone. Neither choice requires a particular device, operating system account, network address or folder name.
 
 ## How backups work
 
-HomeCloud keeps the last successful backup date and time for each device in a small settings file that survives container updates.
+1. **Start from a date you choose.** Choose an earlier date to include existing photos and videos, or start from today for new captures only.
+2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each device has its own saved timestamp.
+3. **Check the destination filename.** If that exact name already exists in the selected folder, skip the upload. Otherwise, preserve the original filename, capitalisation, extension, file contents and embedded metadata.
+4. **Confirm the transfer.** An incomplete upload must never appear under the final filename. A failed transfer stays eligible for retry, and the saved timestamp must never advance past it. Files captured during a run remain eligible for the next one.
 
-1. On the next backup, the phone selects only photos and videos taken since that device's saved timestamp.
-2. For each selected file, check the exact filename in the destination folder. Skip it if it already exists.
-3. Upload missing files and confirm each transfer. An incomplete upload must never appear under the final filename.
-4. Advance the saved timestamp only through confirmed files. If a transfer fails, retry it next time. Files taken during a backup must remain eligible for the next run.
+The server will keep backup timestamps in a small settings file that survives container updates. No photo database, checksum catalogue or continuous library scan is required.
 
-For example, if the last successful backup was at 14:30, a photo taken at 14:45 is eligible. A photo backed up at 14:00 and later deleted from the NAS stays deleted.
+### What happens to existing files?
 
-| What you do | What HomeCloud does |
+| Action | Result |
 | --- | --- |
-| Delete a photo from the phone | Leaves the NAS copy alone. Nothing is restored to the phone. |
-| Delete a backed-up photo from the NAS | Leaves it deleted. The next backup only considers new files. |
-| Move a backed-up photo into another album | Leaves it there without repopulating Camera Roll. |
-| Take no new photos or videos | Uploads nothing. |
+| Delete a photo from the phone | The server copy stays in place. HomeCloud never restores files to the phone. |
+| Delete or move a photo on the server after a successful backup | The next backup leaves it alone. It does not reappear in the original folder. |
+| Send a different photo with the same filename to the same folder | HomeCloud skips it rather than overwriting the existing file. |
+| Run a backup with no new media | Nothing is uploaded. |
 
-There is no continuous sync, full-library scan, checksum catalogue or photo database. The filename check is deliberately simple. A different file with the same name in the destination will also be skipped.
+**Filename matching has a trade-off.** HomeCloud does not compare file contents. If two phones use the same naming scheme, choose a separate destination for each phone to avoid skipping different photos with identical names.
 
-**Before the first backup**, agree on a starting date and time for the Pixel so older photos deliberately removed from the NAS stay out of Camera Roll.
+## Dashboard and photo browser
 
-## Simple HTML dashboard
+The simple HTML dashboard will show connected devices, the last successful backup, recent uploads and available storage. Use the photo browser to check saved files and the folder controls to choose a destination, create folders, rename them or delete them manually. Renaming a folder leaves the filenames inside it unchanged.
 
-The Docker server will provide a basic web page for viewing the last successful backup, connected devices, recent uploads and available storage. It will include a simple photo browser and settings for choosing the backup destination.
+HomeCloud can only browse storage made available to the container. Folder changes require both a writable mount and permission from the host filesystem. If access is denied, the dashboard will explain which action failed and leave the folder alone. The service must never elevate its privileges or change ownership to bypass permissions.
 
-The folder controls will let you create, rename and delete folders within the storage made available to HomeCloud, subject to filesystem permissions. Folder changes are manual. Changing a folder name does not rename the photos inside it.
+## Scope and future development
 
-On DietPi, `root` is the system administrator and `dietpi` is a regular user. HomeCloud should run with the configured user's UID and GID, initially those of `dietpi`. Both the Docker mount and the NAS permissions must allow a change. If permission is denied, show that in the dashboard and leave the folder alone. HomeCloud must never elevate itself to root or change ownership to bypass permissions.
+The first release will use authenticated HTTPS on the local network. Remote access and advanced photo management can be added later without changing the basic backup workflow.
 
-## Access
-
-Start with authenticated HTTPS on the local network. Remote access is a later phase. Keep device settings, credentials, certificates and personal files out of Git.
+Keep installation-specific settings, credentials, certificates, backup history and personal media outside Git. Shared examples should use placeholders so others can adapt HomeCloud to their own storage and devices.
