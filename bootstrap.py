@@ -6,16 +6,6 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-import segno
-
-
-def log_qr(url):
-    # Two horizontal cells per module. Solid quiet zone for dark log viewers.
-    qr = segno.make_qr(url, error="m")
-    return "\n".join("".join("  " if dark else "██" for dark in row)
-                     for row in qr.matrix_iter(border=4))
-
-
 class SetupWindow:
     lifetime = 120
 
@@ -28,6 +18,7 @@ class SetupWindow:
         self.code = None
         self.ticket = None
         self.until = 0
+        self.viewer_epoch = 0
         if not settings.exists():
             self.rotate()
 
@@ -43,13 +34,30 @@ class SetupWindow:
             ends = datetime.now(timezone.utc) + timedelta(seconds=self.lifetime)
             base = "https://{}:{}/".format(os.getenv("BIND_IP", "127.0.0.1"),
                                            os.getenv("WEB_PORT", "8443"))
-            qr = log_qr(base + "#setup=" + self.code)
+            self.base = base
+            self.link = secrets.token_hex(16)
             self.emit(f"HomeCloud initial setup | {base}\n"
                       f"Setup code: {self.code} | Expires {ends:%H:%M:%S} UTC\n"
-                      f"{qr}\nScan or enter the code. Keep these logs private.")
+                      f"View setup QR: {base}setup/qr/{self.link}\nKeep these logs private.")
             self.timer = threading.Timer(self.lifetime, self.rotate)
             self.timer.daemon = True
             self.timer.start()
+
+    def open_viewer(self, token):
+        with self.lock:
+            if (not self.code or self.clock() >= self.until or not token.isascii()
+                    or not hmac.compare_digest(self.link, token)):
+                return None
+            # One signed browser session can follow two rotations at most.
+            return [self.viewer_epoch, self.clock() + 2 * self.lifetime]
+
+    def image(self, viewer):
+        with self.lock:
+            now = self.clock()
+            if (not viewer or viewer[0] != self.viewer_epoch or now >= viewer[1]
+                    or not self.code or now >= self.until or self.settings.exists()):
+                return None
+            return self.base + "#setup=" + self.code, min(viewer[1], self.until) - now
 
     def claim(self, value):
         normalized = value.upper().replace("-", "").replace(" ", "")
@@ -58,6 +66,7 @@ class SetupWindow:
                     or not hmac.compare_digest(normalized, self.code.replace("-", ""))):
                 return None
             self.code = None
+            self.viewer_epoch += 1
             self.ticket = secrets.token_urlsafe(24)
             return self.ticket
 

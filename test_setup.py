@@ -211,3 +211,25 @@ class SetupTest(unittest.TestCase):
         self.assertNotIn(code, (self.config / "settings.json").read_text())
         self.restart()
         self.assertEqual(self.logs, [])
+
+    def test_setup_qr_link(self):
+        self.assertEqual(self.client.get("/setup/qr.png").status_code, 410)
+        link = "/setup/qr/" + self.window.link
+        self.assertIn(link, self.logs[0])
+        self.assertNotIn("██", self.logs[0])
+        self.assertEqual(self.client.get(link+"bad").status_code, 410)
+        page = self.client.get(link)
+        self.assertIn(b"/setup/qr.png", page.data)
+        self.assertNotIn(self.window.code.encode(), page.data)
+        self.assertEqual(self.client.get("/setup/qr.png").mimetype, "image/png")
+        self.now = 121
+        self.window.timer.cancel()
+        self.window.rotate()
+        self.addCleanup(self.window.timer.cancel)
+        self.assertEqual(self.client.get(link).status_code, 410)
+        self.assertEqual(self.client.get("/setup/qr").status_code, 200)
+        self.now = 240
+        self.assertEqual(self.client.get("/setup/qr.png").status_code, 410)
+        self.assertEqual(self.client.get("/setup/qr/"+self.window.link).status_code, 200)
+        self.unlock()
+        self.assertEqual(self.client.get("/setup/qr.png").status_code, 410)

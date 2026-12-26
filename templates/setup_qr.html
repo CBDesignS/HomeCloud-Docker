@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  {% if seconds %}<meta http-equiv="refresh" content="{{ seconds }}; url=/setup/qr">{% endif %}
+  <title>HomeCloud · Setup QR</title>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+<main class="devices">
+  <section class="qr">
+    <small>HomeCloud · Initial setup</small>
+    {% if seconds %}
+      <h1>Scan to set up your server</h1>
+      <p>Use your phone camera on the same network. Keep this screen private.</p>
+      <img src="/setup/qr.png" alt="One-time administrator setup QR code">
+      <p>Codes change every two minutes. This page refreshes automatically.</p>
+      <p>Prefer to type? <a href="/">Enter the short code from the logs</a></p>
+    {% else %}
+      <h1>Setup link no longer active</h1>
+      <p>If setup is unfinished, open the newest View setup QR link in Dozzle.</p>
+      <a class="primary" href="/">Open HomeCloud</a>
+    {% endif %}
+  </section>
+</main>
+</body>
+</html>

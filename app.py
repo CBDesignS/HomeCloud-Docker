@@ -1,5 +1,5 @@
 from bootstrap import SetupWindow
-from devices import register_devices
+from devices import register_devices, qr_image
 import json
 import os
 import secrets
@@ -44,7 +44,8 @@ def safe_name(name):
 
 def create_app(config_dir="/config", storage_dir="/storage"):
     app = Flask(__name__)
-    app.config.update(SECRET_KEY=secrets.token_hex(32), SESSION_COOKIE_SECURE=True,
+    app.config.update(SESSION_COOKIE_NAME=os.getenv("HOMECLOUD_COOKIE", "session"),
+                      SECRET_KEY=secrets.token_hex(32), SESSION_COOKIE_SECURE=True,
                       SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=16384)
     config, root = Path(config_dir), Path(storage_dir)
     settings = config / "settings.json"
@@ -52,6 +53,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
 
     @app.after_request
     def protect(response):
+        response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
@@ -71,6 +73,28 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             abort(400)
         if request.endpoint in ("folders", "storage") and not session.get("admin"):
             abort(403)
+
+    @app.get("/setup/qr/<token>")
+    def open_qr(token):
+        viewer = setup.open_viewer(token)
+        if not viewer:
+            return render_template("setup_qr.html", seconds=0), 410
+        session["setup_viewer"] = viewer
+        return setup_qr()
+
+    @app.get("/setup/qr")
+    def setup_qr():
+        image = setup.image(session.get("setup_viewer"))
+        if not image:
+            return render_template("setup_qr.html", seconds=0), 410
+        return render_template("setup_qr.html", seconds=int(image[1]) + 1)
+
+    @app.get("/setup/qr.png")
+    def setup_png():
+        image = setup.image(session.get("setup_viewer"))
+        if not image:
+            abort(410)
+        return qr_image(image[0])
 
     @app.route("/folders", methods=["GET", "POST"])
     def folders():
