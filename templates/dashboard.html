@@ -48,15 +48,16 @@
       <h2>Backup destinations</h2>
       <p>Give each destination a name, such as Camera photos or Videos. Destinations can share a folder.</p>
       {% if request.args.get('saved') and not error %}<p id="saved" role="status">Changes saved.</p>{% endif %}
-      {% macro entry(label='', path='') %}
+      {% macro entry(label='', path='', identifier='') %}
         <div class="entry">
           <label>Destination name<input name="label" maxlength="64" required placeholder="Camera photos" value="{{ label }}"></label>
           <label>Folder<input name="path" placeholder="Choose a folder" readonly value="{{ path }}"></label>
+          <input type="hidden" name="destination_id" value="{{ identifier }}">
           <button type="button" class="secondary browse" aria-haspopup="dialog">Browse</button>
           <button type="button" class="remove">Remove</button>
         </div>
       {% endmacro %}
-      <div id="rows">{% for row in saved.destinations %}{{ entry(row.label,row.path) }}{% endfor %}</div>
+      <div id="rows">{% for row in saved.destinations %}{{ entry(row.label,row.path,row.id) }}{% endfor %}</div>
       <template id="entry">{{ entry() }}</template>
       <button type="button" class="secondary" id="add">+ Add destination</button>
       <p>Removing a destination leaves the folder and its files untouched. A dot (.) means the storage root.</p>

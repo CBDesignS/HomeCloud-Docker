@@ -27,6 +27,19 @@ From the dashboard, open **Storage Settings → Add destination**. Give it a uni
 
 **Remove** only removes the mapping when you save. It never deletes folders or their contents. The dashboard shows saved destinations and available space. Existing single-folder settings appear as a Photos destination.
 
+### Destination IDs and Android backup rules
+
+HomeCloud assigns each destination a unique ID (UUID) when you save it. Existing destinations receive IDs automatically on upgrade. Rename a destination or change its folder in the same row to keep its ID. Removing it and adding it again creates a new ID, even with the same name and path. Changing a path does not move existing files.
+
+**Docker chooses where files go. Android chooses what to send.** The planned Android app will list destination names and use their IDs internally. Only the server needs to know the physical paths. The app should ask for a new selection if a destination disappears.
+
+| Phone folder | Android file selection | HomeCloud destination |
+| --- | --- | --- |
+| DCIM/Camera | All accessible files | Camera Roll |
+| Pictures/Screenshots | Photos only | Screenshots |
+
+To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device will track its own last successful backup time, even when rules share a destination. The phone API and transfers are still planned.
+
 ### Local application tests
 
 In a Python 3.12 virtual environment, run `python -m pip install -r requirements.txt` and `python -m unittest -v`. Tests use temporary folders and Flask's test client. They do not build or start a Docker container.
@@ -34,7 +47,7 @@ In a Python 3.12 virtual environment, run `python -m pip install -r requirements
 ## Planned backup behaviour
 
 1. **Start from a date you choose.** Choose an earlier date to include existing photos and videos, or start from today for new captures only.
-2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each device has its own saved timestamp.
+2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each backup rule on each device has its own saved timestamp.
 3. **Check the destination filename.** If that exact name already exists in the selected folder, skip the upload. Otherwise, preserve the original filename, capitalisation, extension, file contents and embedded metadata.
 4. **Confirm the transfer.** An incomplete upload must never appear under the final filename. A failed transfer stays eligible for retry, and the saved timestamp must never advance past it. Files captured during a run remain eligible for the next one.
 

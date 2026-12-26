@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,9 +63,9 @@ class SetupTest(unittest.TestCase):
 
     def test_settings(self):
         self.login()
-        self.assertEqual(self.post("/storage", action="save", label="X", path="../").status_code, 400)
-        self.assertEqual(self.post("/storage", action="save", label=["X","x"], path=[".","."]).status_code, 400)
-        result = self.post("/storage", action="save", label=["Photos","Videos"], path=["Existing"]*2)
+        self.assertEqual(self.post("/storage", action="save", label="X", path="../", destination_id="").status_code, 400)
+        self.assertEqual(self.post("/storage", action="save", label=["X","x"], path=[".","."], destination_id=["",""]).status_code, 400)
+        result = self.post("/storage", action="save", label=["Photos","Videos"], path=["Existing"]*2, destination_id=["",""])
         self.assertIn(b"Changes saved", result.data)
         self.assertIn(b"Sign in", self.submit(action="logout").data)
         self.restart()
@@ -72,3 +73,41 @@ class SetupTest(unittest.TestCase):
         self.post("/storage", action="save")
         self.assertNotIn(b"Videos", self.client.get("/").data)
         self.assertTrue((self.root / "Existing").is_dir())
+
+    def test_destination_identity(self):
+        self.login()
+        settings = self.config / "settings.json"
+
+        def ids():
+            return [row["id"] for row in json.loads(settings.read_text())["destinations"]]
+
+        def update(labels, paths, keys):
+            return self.post("/storage", action="save", label=labels, path=paths, destination_id=keys)
+
+        update(["Photos", "Videos"], [".", "."], ["", ""])
+        a, b = ids()
+        self.assertNotEqual(a, b)
+        self.assertIn(a.encode(), self.client.get("/storage").data)
+        update(["Movies", "Camera"], ["Existing", "."], [b, a])
+        self.assertEqual(ids(), [b, a])
+        for keys in [[a, a], [b, "forged"]]:
+            self.assertEqual(update(["X", "Y"], [".", "."], keys).status_code, 400)
+        self.assertEqual(ids(), [b, a])
+        update(["Camera"], ["."], [a])
+        update(["Camera", "Movies"], [".", "Existing"], [a, ""])
+        self.assertEqual(ids()[0], a)
+        self.assertNotEqual(ids()[1], b)
+        before = ids()
+        self.restart()
+        self.assertEqual(ids(), before)
+
+    def test_legacy_settings(self):
+        settings = self.config / "settings.json"
+        for old in [{"folder": "Existing"}, {"destinations": [{"label":"Photos","path":"Existing"}]}]:
+            settings.write_text(json.dumps(old))
+            self.restart()
+            migrated = json.loads(settings.read_text())["destinations"][0]
+            self.assertTrue(migrated["id"])
+            self.assertEqual(migrated["path"], "Existing")
+            self.restart()
+            self.assertEqual(json.loads(settings.read_text())["destinations"][0], migrated)

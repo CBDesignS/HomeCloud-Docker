@@ -4,6 +4,7 @@ import os
 import secrets
 import shutil
 from pathlib import Path
+from uuid import uuid4
 
 from flask import Flask, abort, redirect, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -95,6 +96,15 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             record["destinations"] = [{"label": "Photos", "path": record.pop("folder")}]
         return record
 
+    # Upgrade older settings once before serving the first request.
+    if settings.exists():
+        previous = load()
+        missing = [row for row in previous["destinations"] if not row.get("id")]
+        if missing:
+            for row in missing:
+                row["id"] = str(uuid4())
+            save(previous)
+
     def dashboard(record, editing=False, error=None):
         free = None
         try:
@@ -111,9 +121,17 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             return dashboard(record, True)
         labels = request.form.getlist("label")
         paths = request.form.getlist("path")
-        if len(labels) != len(paths) or request.form.get("action") != "save":
+        ids = request.form.getlist("destination_id")
+        if not len(labels) == len(paths) == len(ids) or request.form.get("action") != "save":
             abort(400)
-        rows = [{"label": label.strip(), "path": path} for label, path in zip(labels, paths)]
+        available = {row["id"] for row in record["destinations"]}
+        rows = []
+        for label, path, identifier in zip(labels, paths, ids):
+            if identifier:
+                if identifier not in available:
+                    abort(400)
+                available.remove(identifier)
+            rows.append({"label": label.strip(), "path": path, "id": identifier})
         record["destinations"] = rows
         try:
             seen = set()
@@ -125,6 +143,9 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                 if not path:
                     raise ValueError("Choose a folder for each destination.")
                 destination(root, "" if path == "." else path, "")
+            for row in rows:
+                if not row["id"]:
+                    row["id"] = str(uuid4())
             save(record)
         except ValueError as exc:
             return dashboard(record, True, str(exc))
