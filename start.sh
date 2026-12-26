@@ -9,5 +9,5 @@ if [ ! -e key.pem ] && [ ! -e cert.pem ]; then
 fi
 openssl x509 -in cert.pem -noout -fingerprint -sha256
 cd /app
-exec gunicorn --bind 0.0.0.0:8443 --workers 1 --worker-tmp-dir /tmp \
+exec gunicorn --no-control-socket --bind 0.0.0.0:8443 --workers 1 --worker-tmp-dir /tmp \
     --certfile /config/cert.pem --keyfile /config/key.pem 'app:create_app()'
