@@ -1,0 +1,113 @@
+import hmac
+import json
+import os
+import secrets
+import shutil
+from pathlib import Path
+
+from flask import Flask, abort, redirect, render_template, request, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+
+def destination(root, relative, new_folder):
+    target = root
+    for part in relative.split("/") if relative else []:
+        if not safe_name(part):
+            raise ValueError("Choose a relative folder inside storage.")
+        target = target / part
+        if target.is_symlink() or not target.is_dir():
+            raise ValueError("Choose an existing folder. Links are not supported.")
+    if new_folder:
+        if not safe_name(new_folder):
+            raise ValueError("Enter a single new folder name without slashes.")
+        target = target / new_folder
+        try:
+            target.mkdir(mode=0o750)
+        except FileExistsError:
+            raise ValueError("That name already exists. Select the folder instead.") from None
+    if not os.access(target, os.R_OK | os.W_OK | os.X_OK):
+        raise ValueError("The container needs read and write access to this folder.")
+    return target.relative_to(root).as_posix()
+
+
+def safe_name(name):
+    return (name not in ("", ".", "..") and len(name) <= 255
+            and name.isprintable() and not any(c in name for c in "/\\:"))
+
+
+def create_app(config_dir="/config", storage_dir="/storage"):
+    app = Flask(__name__)
+    app.config.update(SECRET_KEY=secrets.token_hex(32), SESSION_COOKIE_SECURE=True,
+                      SESSION_COOKIE_SAMESITE="Strict", MAX_CONTENT_LENGTH=16384)
+    config, root = Path(config_dir), Path(storage_dir)
+    settings = config / "settings.json"
+    code = config / "setup-code"
+    if not settings.exists() and not code.exists():
+        with code.open("x", encoding="utf-8") as f:
+            f.write(secrets.token_urlsafe(16) + "\n")
+
+    @app.after_request
+    def protect(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+        return response
+
+    @app.route("/", methods=["GET", "POST"])
+    def home():
+        csrf = session.setdefault("csrf", secrets.token_hex(24))
+        form = request.form
+        if request.method == "POST" and form.get("csrf") != csrf:
+            abort(400)
+        if request.method == "POST" and form.get("action") == "logout":
+            session.clear()
+            return redirect("/")
+        saved = json.loads(settings.read_text("utf-8")) if settings.exists() else None
+        unlocked = session.get("unlocked") and not saved
+        error = None
+        if request.method == "POST":
+            user = form.get("user", "").strip()
+            password = form.get("password", "")
+            try:
+                if saved is None and not unlocked:
+                    if not hmac.compare_digest(form.get("code", "").strip().encode(),
+                                               code.read_bytes().strip()):
+                        raise ValueError("Check the setup code in your configuration directory.")
+                    session["unlocked"] = True
+                    return redirect("/")
+                if saved is None:
+                    name = form.get("name", "").strip()
+                    if not (0 < len(name) <= 64 and 0 < len(user) <= 64):
+                        raise ValueError("Enter a server name and administrator username.")
+                    if len(password) < 12 or password != form.get("confirm"):
+                        raise ValueError("Use at least 12 characters and match both passwords.")
+                    folder = destination(root, form.get("folder", ""), form.get("new", ""))
+                    record = dict(name=name, user=user, folder=folder,
+                                  password_hash=generate_password_hash(password))
+                    temp = config / "settings.tmp"
+                    temp.write_text(json.dumps(record), encoding="utf-8")
+                    temp.replace(settings)
+                    code.unlink(missing_ok=True)
+                elif not check_password_hash(saved["password_hash"], password) or user != saved["user"]:
+                    raise ValueError("Incorrect username or password.")
+                session.clear()
+                session["admin"] = True
+                return redirect("/")
+            except ValueError as exc:
+                error = str(exc)
+            except OSError:
+                error = "Cannot save setup. Check the mounted directories and their permissions."
+
+        folders, free = [], None
+        if unlocked or session.get("admin"):
+            try:
+                free = round(shutil.disk_usage(root).free / 2**30, 1)
+                if saved is None:
+                    folders = sorted(p.name for p in root.iterdir()
+                                     if safe_name(p.name) and not p.is_symlink() and p.is_dir())
+            except OSError:
+                error = "Cannot read storage. Check the mount and user permissions."
+        return render_template("home.html", saved=saved, error=error, csrf=csrf,
+                               folders=folders, free=free, unlocked=unlocked), 400 if error else 200
+
+    return app

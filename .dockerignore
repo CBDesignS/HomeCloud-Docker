@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!app.py
+!start.sh
+!templates/
+!static/

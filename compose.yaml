@@ -1,0 +1,25 @@
+services:
+  homecloud:
+    build: .
+    user: "${PUID:?Set PUID}:${PGID:?Set PGID}"
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${WEB_PORT:-8443}:8443"
+    environment:
+      BIND_IP: "${BIND_IP:-127.0.0.1}"
+    volumes:
+      - type: bind
+        source: ${CONFIG_DIR:?Choose a configuration directory}
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${STORAGE_DIR:?Choose a storage directory}
+        target: /storage
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

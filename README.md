@@ -2,21 +2,30 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Project status — design stage.** This repository currently contains documentation only. The first release will cover setup, backup and browsing. It should be usable without requiring anyone to edit the source code or build extra features.
+**Development build — first-run setup only.** This version creates an administrator account, saves the server name and destination, and shows a signed-in summary. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
 
-## Set up your installation
+## Run locally with Docker Compose
 
-The first release will separate host settings from everyday backup choices.
+1. Use a Linux Docker host with Compose v2. From the project directory, copy `.env.example` to `.env`.
+2. Create two separate directories outside the project. Set `CONFIG_DIR` to the absolute path of a private directory for settings and keys. Set `STORAGE_DIR` to the absolute path of a test media directory. Neither directory should contain the other.
+3. Set `PUID` and `PGID` to the numeric IDs of a non-root user and group with access to both directories. On Linux, check with `id -u` and `id -g`. Restrict the configuration directory to that user.
+4. Choose an unused host port with `WEB_PORT`. The default is **8443**. For example, set `WEB_PORT=9443` to use **https://127.0.0.1:9443**. Only that host port is published. The internal HTTPS port stays at 8443. No binding on 80 or 8080 is required.
+5. Leave `BIND_IP=127.0.0.1` for host-only access. To use another computer on the LAN, set it to the Docker host's specific private IPv4 address and use that address in the URL. Keep it off the public internet.
+6. Run `docker compose config --quiet`, then `docker compose up -d --build`. After changing just the web port, run `docker compose up -d` to apply it without rebuilding.
 
-| Where | What you configure |
-| --- | --- |
-| Docker host | Choose the host storage directory, a persistent settings directory, the web port and the user and group IDs the container runs under. |
-| First visit to the web dashboard | Name the server, create an administrator login and choose or create a backup destination inside the mounted storage. |
-| Android app | Enter the server address and port, name the device, select source folders and an allowed destination, then choose the first backup date and time. |
+### First sign-in
 
-For example, you could mount a media drive and select an existing album, or mount an empty directory and create a folder for each phone. Neither choice requires a particular device, operating system account, network address or folder name.
+The container generates a self-signed certificate on first start. Before entering any information, compare the SHA-256 certificate fingerprint shown by your browser with the one printed by `docker compose logs homecloud`. Stop if they differ. The certificate is valid for one year and tied to the configured address. Replace both `cert.pem` and `key.pem` in the private configuration directory while stopped if the address changes or the certificate expires.
 
-## How backups work
+Open the HTTPS address and enter the code from `setup-code` in the configuration directory. Choose a server name, enter a relative path to an existing folder or leave it blank for the storage root, and optionally create one subfolder. Set the administrator username and a password of at least 12 characters.
+
+Successful setup removes the code and saves `settings.json` with a password hash. The configuration persists across container replacements. Restarting signs out existing sessions. To stop the service, run `docker compose down`. The two host directories remain in place.
+
+### Local application tests
+
+In a Python 3.12 virtual environment, run `python -m pip install -r requirements.txt` and `python -m unittest -v`. Tests use temporary folders and Flask's test client. They do not build or start a Docker container.
+
+## Planned backup behaviour
 
 1. **Start from a date you choose.** Choose an earlier date to include existing photos and videos, or start from today for new captures only.
 2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each device has its own saved timestamp.

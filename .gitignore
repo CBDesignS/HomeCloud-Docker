@@ -1,0 +1,9 @@
+.env
+*.pem
+*.key
+__pycache__/
+.venv/
+settings.json
+setup-code
+data/
+storage/

@@ -1,0 +1,21 @@
+* { box-sizing:border-box }
+body { margin:0; font:16px/1.5 system-ui,sans-serif; color:#152d32; background:#f2f6f5 }
+header,strong,.row { display:flex; align-items:center; gap:12px }
+header { justify-content:space-between; padding:16px 5%; background:white; border-bottom:1px solid #dae4df }
+strong { font-size:21px; letter-spacing:-.7px }
+svg { width:38px }
+span,em { font-size:13px; font-weight:500; color:#536861 }
+main { max-width:620px; padding:clamp(18px,5vh,64px) 14px; margin:auto }
+form { padding:clamp(20px,5vw,40px); border:1px solid #dae4df; border-radius:20px; background:white; box-shadow:0 14px 40px #153c3009 }
+small { color:#14745e; font-weight:750; text-transform:uppercase; letter-spacing:1.6px; font-size:12px }
+h1 { font-size:clamp(25px,5vw,32px); letter-spacing:-1px; margin:5px 0 16px; overflow-wrap:anywhere }
+p,dt { color:#556a68; margin:6px 0 0; font-size:14px }
+label { display:block; font-weight:620; margin-top:16px; font-size:14px; min-width:0; flex:1 }
+input,button { display:block; width:100%; font:400 16px system-ui; padding:12px; border-radius:9px; margin-top:6px; border:1px solid #b5c9c5; color:inherit }
+button { background:#106d58; color:white; cursor:pointer; margin-top:24px; font-weight:650; border:none }
+button:hover { background:#095442 }
+:focus-visible { outline:3px solid #47b49c; outline-offset:2px }
+hr { border:none; border-top:1px solid #dde6e3; margin:22px 0 }
+dd { margin:2px 0 16px; overflow-wrap:anywhere; font-weight:600 }
+.error { background:#fff0ed; color:#95271c; border-radius:8px; padding:12px; margin-bottom:16px }
+@media(max-width:520px) { .row { display:block } }
