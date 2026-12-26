@@ -21,6 +21,9 @@
   </nav>
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if not editing %}
+    {% for message in get_flashed_messages() %}
+      <p id="saved" role="status">{{ message }}</p>
+    {% endfor %}
     <small>Local server</small>
     <h1>{{ saved.name }}</h1>
     <div class="stats">
@@ -47,7 +50,6 @@
       <input type="hidden" name="action" value="save">
       <h2>Backup destinations</h2>
       <p>Give each destination a name, such as Camera photos or Videos. Destinations can share a folder.</p>
-      {% if request.args.get('saved') and not error %}<p id="saved" role="status">Changes saved.</p>{% endif %}
       {% macro entry(label='', path='', identifier='') %}
         <div class="entry">
           <label>Destination name<input name="label" maxlength="64" required placeholder="Camera photos" value="{{ label }}"></label>

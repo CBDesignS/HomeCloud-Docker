@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from flask import Flask, abort, redirect, render_template, request, session
+from flask import Flask, abort, flash, redirect, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -151,7 +151,8 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             return dashboard(record, True, str(exc))
         except OSError:
             return dashboard(record, True, "Cannot save changes. Check storage and settings permissions.")
-        return redirect("/storage?saved=1")
+        flash("Storage settings saved.")
+        return redirect("/", code=303)
 
     @app.route("/", methods=["GET", "POST"])
     def home():

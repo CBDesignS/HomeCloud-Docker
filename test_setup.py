@@ -66,13 +66,25 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.post("/storage", action="save", label="X", path="../", destination_id="").status_code, 400)
         self.assertEqual(self.post("/storage", action="save", label=["X","x"], path=[".","."], destination_id=["",""]).status_code, 400)
         result = self.post("/storage", action="save", label=["Photos","Videos"], path=["Existing"]*2, destination_id=["",""])
-        self.assertIn(b"Changes saved", result.data)
+        self.assertEqual(result.history[0].status_code, 303)
+        self.assertEqual(result.request.path, "/")
+        self.assertIn(b"Storage settings saved.", result.data)
+        self.assertIn(b"Manage destinations", result.data)
+        self.assertNotIn(b"Storage settings saved.", self.client.get("/").data)
         self.assertIn(b"Sign in", self.submit(action="logout").data)
         self.restart()
         self.assertIn(b"Videos", self.submit(**self.credentials).data)
         self.post("/storage", action="save")
         self.assertNotIn(b"Videos", self.client.get("/").data)
         self.assertTrue((self.root / "Existing").is_dir())
+
+    def test_failed_save_stays_on_storage(self):
+        self.login()
+        result = self.post("/storage", action="save", label="Camera", path="missing", destination_id="")
+        self.assertEqual(result.status_code, 400)
+        self.assertEqual(result.request.path, "/storage")
+        self.assertIn(b'value="Camera"', result.data)
+        self.assertNotIn(b"Storage settings saved.", result.data)
 
     def test_destination_identity(self):
         self.login()

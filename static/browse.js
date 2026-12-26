@@ -3,18 +3,14 @@ let field;
 const get = id => document.getElementById(id);
 const create = get('create');
 const rows = get('rows');
-const changed = () => get('saved')?.remove();
-get('settings').oninput = changed;
 get('add').onclick = () => {
   rows.append(get('entry').content.cloneNode(true));
   rows.lastElementChild.querySelector('input').focus();
-  changed();
 };
 rows.onclick = event => {
   const row = event.target.closest('.entry');
   if (event.target.matches('.remove')) {
     row.remove();
-    changed();
   } else if (event.target.matches('.browse')) {
     field = row.querySelector('[name=path]');
     creating(false);
@@ -103,7 +99,6 @@ create.onsubmit = async event => {
 up.onclick = () => openFolder(current.split('/').slice(0, -1).join('/'));
 select.onclick = () => {
   field.value = current || '.';
-  changed();
   dialog.close();
 };
 document.querySelector('#cancel').onclick = () => dialog.close();

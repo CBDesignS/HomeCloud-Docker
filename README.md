@@ -23,7 +23,7 @@ Successful setup removes the code and saves `settings.json` with a password hash
 
 ### Storage Settings
 
-From the dashboard, open **Storage Settings → Add destination**. Give it a unique name and click **Browse** to navigate under the mounted storage root. **New folder** creates a directory immediately and opens it. Cancelling selection does not undo folder creation. Select the folder and click **Save changes** to store the mapping. Multiple destinations can share a folder.
+From the dashboard, open **Storage Settings → Add destination**. Give it a unique name and click **Browse** to navigate under the mounted storage root. **New folder** creates a directory immediately and opens it. Cancelling selection does not undo folder creation. Select the folder and click **Save changes** to store the mapping. A successful save returns you to the dashboard with a confirmation and the updated list. If saving fails, the form stays open with your entries and an error message. Multiple destinations can share a folder.
 
 **Remove** only removes the mapping when you save. It never deletes folders or their contents. The dashboard shows saved destinations and available space. Existing single-folder settings appear as a Photos destination.
 
