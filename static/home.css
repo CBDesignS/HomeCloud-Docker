@@ -19,3 +19,19 @@ hr { border:none; border-top:1px solid #dde6e3; margin:22px 0 }
 dd { margin:2px 0 16px; overflow-wrap:anywhere; font-weight:600 }
 .error { background:#fff0ed; color:#95271c; border-radius:8px; padding:12px; margin-bottom:16px }
 @media(max-width:520px) { .row { display:block } }
+
+.picker { display:flex; gap:10px }
+.picker input { min-width:0 }
+#browse, #cancel, #up { width:auto; white-space:nowrap; background:#e2f2ec; color:#10634f; margin-top:6px }
+dialog { width:min(480px,94vw); border:0; border-radius:18px; padding:22px; color:inherit }
+dialog::backdrop { background:#112e36a6 }
+dialog h2 { margin:0 0 12px; font-size:21px }
+#path { padding:12px 0; font-weight:650; overflow-wrap:anywhere }
+#children { max-height:36vh; overflow:auto }
+#children button { background:white; color:#174336; text-align:left; margin:0; border-bottom:1px solid #dae4df; border-radius:0; overflow-wrap:anywhere }
+#children button::after { content:"›"; float:right }
+#children button:hover { background:#eff7f4 }
+#children button:focus-visible { outline-offset:-3px }
+dialog .picker { margin-top:18px }
+#select { margin-top:6px }
+button:disabled { opacity:.5; cursor:default }

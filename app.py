@@ -9,7 +9,7 @@ from flask import Flask, abort, redirect, render_template, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
-def destination(root, relative, new_folder):
+def existing_folder(root, relative):
     target = root
     for part in relative.split("/") if relative else []:
         if not safe_name(part):
@@ -17,6 +17,11 @@ def destination(root, relative, new_folder):
         target = target / part
         if target.is_symlink() or not target.is_dir():
             raise ValueError("Choose an existing folder. Links are not supported.")
+    return target
+
+
+def destination(root, relative, new_folder):
+    target = existing_folder(root, relative)
     if new_folder:
         if not safe_name(new_folder):
             raise ValueError("Enter a single new folder name without slashes.")
@@ -52,6 +57,19 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
         return response
+
+    @app.get("/folders")
+    def folders():
+        if settings.exists() or not session.get("unlocked"):
+            abort(403)
+        try:
+            current = existing_folder(root, request.args.get("path", ""))
+            children = sorted((p.name for p in current.iterdir()
+                               if safe_name(p.name) and not p.is_symlink() and p.is_dir()),
+                              key=str.casefold)
+            return {"children": children}
+        except (OSError, ValueError):
+            return {"error": "Cannot open that folder. Check its name and permissions."}, 400
 
     @app.route("/", methods=["GET", "POST"])
     def home():
@@ -98,16 +116,13 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             except OSError:
                 error = "Cannot save setup. Check the mounted directories and their permissions."
 
-        folders, free = [], None
+        free = None
         if unlocked or session.get("admin"):
             try:
                 free = round(shutil.disk_usage(root).free / 2**30, 1)
-                if saved is None:
-                    folders = sorted(p.name for p in root.iterdir()
-                                     if safe_name(p.name) and not p.is_symlink() and p.is_dir())
             except OSError:
                 error = "Cannot read storage. Check the mount and user permissions."
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
-                               folders=folders, free=free, unlocked=unlocked), 400 if error else 200
+                               free=free, unlocked=unlocked), 400 if error else 200
 
     return app

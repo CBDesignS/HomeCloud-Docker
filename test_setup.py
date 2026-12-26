@@ -29,7 +29,17 @@ class SetupTest(unittest.TestCase):
 
     def unlock(self):
         code = (self.config / "setup-code").read_text().strip()
-        self.assertIn(b"Existing", self.submit(code=code).data)
+        self.assertIn(b"Browse", self.submit(code=code).data)
+
+    def test_folder_browser(self):
+        self.assertEqual(self.client.get("/folders").status_code, 403)
+        self.unlock()
+        (self.root / "Existing/Trips & family").mkdir()
+        (self.root / "Existing/photo.jpg").touch()
+        self.assertEqual(self.client.get("/folders").json["children"], ["Existing"])
+        self.assertEqual(self.client.get("/folders?path=Existing").json["children"], ["Trips & family"])
+        for path in ["..", "/etc", "Existing/../", "missing", "Existing/photo.jpg"]:
+            self.assertEqual(self.client.get("/folders", query_string={"path": path}).status_code, 400)
 
     def test_setup_and_restart(self):
         self.assertNotIn(b"Existing", self.page.data)
@@ -38,6 +48,7 @@ class SetupTest(unittest.TestCase):
         result = self.submit(**self.credentials, confirm=self.credentials["password"],
                              name="My server", folder="Existing", new="Phone photos")
         self.assertIn(b"Setup complete", result.data)
+        self.assertEqual(self.client.get("/folders").status_code, 403)
         self.assertTrue((self.root / "Existing/Phone photos").is_dir())
         self.assertFalse((self.config / "setup-code").exists())
         self.assertNotIn(self.credentials["password"], (self.config / "settings.json").read_text())

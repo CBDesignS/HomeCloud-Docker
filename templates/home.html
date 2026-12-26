@@ -36,9 +36,24 @@
       <small>Server setup &nbsp; / &nbsp; 2 of 2</small>
       <h1>Set up your server</h1>
       <label>Server name<input name="name" required maxlength="64" value="{{ request.form.get('name','HomeCloud') }}"></label>
-      <label>Backup folder<input list="folders" name="folder" placeholder="Storage root" value="{{ request.form.get('folder','') }}"></label>
-      <datalist id="folders">{% for folder in folders %}<option value="{{ folder }}">{% endfor %}</datalist>
-      <p>Choose a folder, type a path such as Family/Photos, or leave blank to use the mounted storage root. {{ free }} GiB free.</p>
+      <label for="folder">Backup folder</label>
+      <div class="picker">
+        <input id="folder" name="folder" placeholder="Storage root" value="{{ request.form.get('folder','') }}">
+        <button type="button" id="browse" aria-haspopup="dialog">Browse</button>
+      </div>
+      <p>Leave blank to use the storage root. {{ free }} GiB free.</p>
+      <dialog aria-labelledby="title">
+        <h2 id="title">Choose a backup folder</h2>
+        <button type="button" id="up">↑ Up one level</button>
+        <p id="path" aria-live="polite"></p>
+        <div id="children"></div>
+        <p id="notice" role="status"></p>
+        <div class="picker">
+          <button type="button" id="cancel">Cancel</button>
+          <button type="button" id="select">Select this folder</button>
+        </div>
+      </dialog>
+      <script src="/static/browse.js" defer></script>
       <label>Create a subfolder <em>optional</em><input name="new" value="{{ request.form.get('new','') }}"></label>
       <hr>
     {% else %}
