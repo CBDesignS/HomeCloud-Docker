@@ -7,3 +7,4 @@
 !templates/
 !static/
 !backups.py
+!browse.py

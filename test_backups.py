@@ -84,3 +84,53 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(self.upload(batch).status_code, 507)
         self.assertEqual(self.finish(batch).status_code, 409)
         self.assertFalse(list(self.media.iterdir()))
+
+    def test_browser(self):
+        from PIL import Image
+        from io import BytesIO
+        args = dict(destination_id="photos")
+        def browse(endpoint="files", **params):
+            return self.call(endpoint, method="GET", query_string={**args, **params})
+        self.assertEqual(browse().json["total"], 0)
+        Image.new("RGB", (700, 500)).save(self.media / "café + 1.jpg")
+        (self.media / "a.mp4").write_bytes(b"0123456789")
+        (self.media / ".hidden").touch()
+        (self.media / "nested").mkdir()
+        (self.media / "nested" / "private.jpg").touch()
+        listing = browse(sort="name").json
+        self.assertEqual(listing["total"], 2)
+        movie, image = listing["files"]
+        self.assertEqual(movie["name"], "a.mp4")
+        photo = dict(name=image["name"], version=image["version"])
+        preview = browse("files/preview", **photo)
+        self.assertEqual(Image.open(BytesIO(preview.data)).width, 320)
+        self.assertEqual(Image.open(BytesIO(browse("files/preview", size="large", **photo).data)).width, 700)
+        clip = dict(name=movie["name"], version=movie["version"])
+        def read_video():
+            return self.client.get("/api/v1/files/video", query_string={**args, **clip},
+                                   headers={"Authorization": "Bearer one", "Range": "bytes=2-6"})
+        self.assertEqual(read_video().status_code, 206)
+        self.assertEqual(read_video().data, b"23456")
+        self.assertEqual(browse("files/video", **clip).status_code, 416)
+        self.assertEqual(browse(destination_id="other").status_code, 403)
+        self.assertEqual(self.call("files", "bad", "GET", query_string=args).status_code, 401)
+        self.assertEqual(self.call("files", method="DELETE", query_string=args).status_code, 405)
+        for name in ("../a.jpg", "nested/private.jpg", ".hidden.jpg", "C:bad.jpg"):
+            self.assertEqual(browse("files/preview", name=name).status_code, 400)
+        (self.media / image["name"]).write_bytes(b"changed")
+        self.assertEqual(browse("files/preview", **photo).status_code, 409)
+        self.phones["one"]["allowed"] = []
+        self.save()
+        self.assertEqual(browse().status_code, 403)
+        self.assertEqual(browse("files/preview", **photo).status_code, 403)
+        self.assertEqual(read_video().status_code, 403)
+
+    def test_browser_pages(self):
+        for i in range(103):
+            (self.media / f"{i:03d}.txt").write_bytes(b"abc")
+        def page(offset):
+            return self.call("files", method="GET", query_string=dict(
+                destination_id="photos", offset=offset, sort="name")).json
+        self.assertEqual(len(page(0)["files"]), 100)
+        self.assertEqual(page(100)["files"][0]["name"], "100.txt")
+        self.assertEqual(page(100)["bytes"], 309)

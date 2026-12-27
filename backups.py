@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from flask import Blueprint, abort, g, request
 from werkzeug.exceptions import HTTPException
+from browse import register_browser
 
 
 def utc():
@@ -59,6 +60,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         g.key, g.phone = authenticate()
         g.options = {row["id"]: row for row in load()["destinations"]
                      if row["id"] in g.phone["allowed"]}
+        if request.endpoint in ("backup.list_files", "backup.preview", "backup.video"):
+            return
         g.activity = read()
         g.stats = g.activity["phones"].setdefault(g.key, {"rules": {}})
         g.stats["contact"] = utc()
@@ -207,4 +210,5 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         del pending[g.key]
         return {"through_ms": job["cutoff"], "uploaded": count, "skipped": len(job["entries"]) - count}
 
+    register_browser(api, root, directory, safe_name)
     app.register_blueprint(api)

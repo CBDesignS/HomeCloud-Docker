@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — setup, storage settings and QR pairing and the HTTPS upload API.** Create an administrator account, view free space and manage named destinations. Android transfers, photo browsing and ongoing folder management are planned. Use separate test directories for now.
+**Development build — pairing, manual backups and read-only Android browsing.** Create an administrator account, view free space and manage named destinations. Use separate test directories for now.
 
 ## Run locally with Docker Compose
 
@@ -37,14 +37,14 @@ From the dashboard, open **Storage Settings → Add destination**. Give it a uni
 
 HomeCloud assigns each destination a unique ID (UUID) when you save it. Existing destinations receive IDs automatically on upgrade. Rename a destination or change its folder in the same row to keep its ID. Removing it and adding it again creates a new ID, even with the same name and path. Changing a path does not move existing files.
 
-**Docker chooses where files go. Android chooses what to send.** The planned Android app will list destination names and use their IDs internally. Only the server needs to know the physical paths. The app should ask for a new selection if a destination disappears.
+**Docker chooses where files go. Android chooses what to send.** Android lists destination names and uses their IDs internally. Only the server needs to know the physical paths. Choose another destination if one disappears.
 
 | Phone folder | Android file selection | HomeCloud destination |
 | --- | --- | --- |
 | DCIM/Camera | All accessible files | Camera Roll |
 | Pictures/Screenshots | Photos only | Screenshots |
 
-To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device tracks its own last successful backup time, even when rules share a destination. Pairing and destination discovery are available for client development. Android scanning and transfers are still planned.
+To split camera photos and videos, create two rules for the same phone folder with different filters and destinations. Each rule on each device tracks its own last successful backup time, even when rules share a destination.
 
 ### Devices and QR pairing
 
@@ -106,6 +106,16 @@ The server keeps backup timestamps and the latest 100 activity entries in a priv
 | Run a backup with no new media | Nothing is uploaded. |
 
 **Filename matching has a trade-off.** HomeCloud does not compare file contents. If two phones use the same naming scheme, choose a separate destination for each phone to avoid skipping different photos with identical names.
+
+## Read-only Android browser
+
+**Review device permissions before updating.** Paired phones can browse all visible files directly inside their allowed destinations, including files from other devices. Separate private collections into separate destinations. Rebuild the container with `docker compose up -d --build homecloud` using the same configuration and storage mounts. No re-pairing is required.
+
+All three GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They do not follow links or descend into subdirectories. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409.
+
+- `/api/v1/files?destination_id=…&sort=date&offset=0` returns total count, bytes and at most 100 entries ordered newest first. Use `sort=name` for alphabetical order.
+- `/api/v1/files/preview` returns a JPEG thumbnail up to 320 pixels or a preview up to 2048 pixels with `size=large`. Unsupported images show metadata only.
+- `/api/v1/files/video` accepts a single HTTP byte range of up to 1 MiB. Playback depends on the Android decoder.
 
 ## Dashboard and photo browser
 
