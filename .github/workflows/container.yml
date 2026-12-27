@@ -1,0 +1,36 @@
+name: HomeCloud container check
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start an isolated first-run server and verify HTTPS
+        run: |
+          set -euo pipefail
+          export PUID="$(id -u)" PGID="$(id -g)" BIND_IP=127.0.0.1 WEB_PORT=18443
+          export CONFIG_DIR="$(mktemp -d)" STORAGE_DIR="$(mktemp -d)"
+          docker compose config --quiet
+          trap 'docker compose down --timeout 5' EXIT
+          docker compose up --build --detach
+          for attempt in {1..45}; do
+            if [[ -s "$CONFIG_DIR/cert.pem" ]] && curl --silent --fail --max-time 3 \
+              --cacert "$CONFIG_DIR/cert.pem" "https://127.0.0.1:$WEB_PORT/api/v1/status" \
+              | jq -e '.service == "HomeCloud" and .api == 1' >/dev/null; then
+              echo "Verified HomeCloud API v1 over HTTPS"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "First-run HTTPS status check failed"
+          exit 1

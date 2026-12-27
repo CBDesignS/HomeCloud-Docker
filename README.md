@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — compatible with [HomeCloud Android v0.1.9](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
+**Development build — compatible with [HomeCloud Android v0.1.12](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
 ## Run locally with Docker Compose
 
@@ -59,6 +59,12 @@ Treat the pairing QR like a temporary password. Whoever redeems it first gains t
 1. Configure a reachable LAN IPv4 address and published port. The QR encodes JSON with `v`, `server`, `name`, `url`, `sha256` and `code`. Verify the server certificate against the scanned SHA-256 fingerprint of its DER bytes before sending anything. A host-only address cannot be reached from a phone.
 2. POST JSON containing `code` to `/api/v1/pair`. A 201 response returns `device_id` and a private `token`. Store this credential securely. No dashboard password goes to the phone.
 3. GET `/api/v1/destinations` with an Authorization Bearer token to receive only permitted IDs and labels. Device tokens do not grant dashboard access.
+
+### Release checks
+
+Keep this development build on a trusted LAN. Use one destination per source when filenames could overlap. HomeCloud skips matching names even when content differs. Verify a restore before relying on the backup.
+
+The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. Before public distribution, choose a licence for this repository, promote reviewed sources to the default branch and verify the image on the target ARM64 NAS. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/development/RELEASE_READINESS.md).
 
 ### Local application tests
 
