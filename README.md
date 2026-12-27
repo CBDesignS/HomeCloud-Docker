@@ -117,4 +117,10 @@ HomeCloud can only browse storage made available to the container. Folder change
 
 The first release will use authenticated HTTPS on the local network. Remote access and advanced photo management can be added later without changing the basic backup workflow.
 
+### Automatic server discovery (planned)
+
+Use mDNS/DNS-SD on the local LAN during initial setup. Stop advertising when setup finishes. After that, advertise only while a device invitation is active, for up to five minutes. Stop on successful pairing, cancellation or expiry when no other invitation remains.
+
+Android can use discovery to find the HTTPS endpoint. Keep the setup code, administrator-issued QR invitation and certificate verification. Never advertise credentials, codes or destination details. Keep direct QR pairing available on networks that block multicast.
+
 Keep installation-specific settings, credentials, certificates, backup history and personal media outside Git. Shared examples should use placeholders so others can adapt HomeCloud to their own storage and devices.
