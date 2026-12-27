@@ -62,7 +62,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         g.key, g.phone = authenticate()
         g.options = {row["id"]: row for row in load()["destinations"]
                      if row["id"] in g.phone["allowed"]}
-        if request.endpoint in ("backup.list_files", "backup.preview", "backup.video", "backup.original"):
+        if request.endpoint in ("backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
             return
         g.activity = read()
         g.stats = g.activity["phones"].setdefault(g.key, {"rules": {}})
@@ -127,8 +127,53 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         suffix = f" (HomeCloud {digest[:16]}){ext}"
         return stem.encode()[:255 - len(suffix.encode())].decode(errors="ignore") + suffix
 
+    @api.post("/files/verify")
+    def verify():
+        # Never create or replace a pending upload, checkpoint or activity record.
+        request.max_content_length = 512 * 1024
+        data = body()
+        folder = directory(data.get("destination_id"))
+        rows, mode = data.get("files"), data.get("mode")
+        if mode not in ("size", "sha256") or not isinstance(rows, list) or not 1 <= len(rows) <= 500:
+            abort(400)
+        results = []
+        for row in rows:
+            if not isinstance(row, dict):
+                abort(400)
+            name, size = row.get("name"), row.get("size")
+            if (not isinstance(name, str) or not safe_name(name) or name.startswith(".")
+                    or len(name.encode("utf-8", errors="replace")) > 255
+                    or type(size) is not int or not 0 < size <= 64 * 1024**3):
+                abort(400)
+            path = folder / name
+            exists = regular(path)
+            status = "different" if exists else "missing"
+            if mode == "size":
+                if exists and stamp(path)[2] == size:
+                    status = "size"
+            else:
+                digest = row.get("sha256")
+                if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+                    abort(400)
+                entry = dict(size=size, sha256=digest)
+                if exists and identical(path, entry):
+                    status = "verified"
+                else:
+                    other = folder / alternate(name, digest)
+                    if regular(other):
+                        if identical(other, entry):
+                            status = "alternate"
+                        elif exists:
+                            status = "blocked"
+            results.append(status)
+        return {"mode": mode, "results": results}
+
+    @api.post("/files/repair")
+    def repair():
+        return check(repairing=True)
+
     @api.post("/files/check")
-    def check():
+    def check(repairing=False):
         request.max_content_length = 512 * 1024
         data = body()
         folder = directory(data.get("destination_id"))
@@ -138,12 +183,12 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         if type(cutoff) is not int or not 0 < cutoff < 2**53:
             abort(400, "Expected a positive capture cutoff in milliseconds.")
         previous = g.stats["rules"].get(rule, 0)
-        if cutoff < previous:
+        if not repairing and cutoff < previous:
             abort(409, "Checkpoint cannot move backwards.")
         if not isinstance(files, list) or len(files) > 500:
             abort(400, "Send up to 500 files per batch.")
         mode = data.get("integrity")
-        if mode not in (None, "sha256"):
+        if mode not in (None, "sha256") or (repairing and mode != "sha256"):
             abort(400, "Unsupported integrity mode.")
         entries = {}
         targets = set()
@@ -178,7 +223,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             entries[name] = entry
         batch = uuid4().hex
         pending[g.key] = dict(id=batch, rule=rule, cutoff=cutoff, destination=g.row["id"],
-                              folder=folder, entries=entries, integrity=mode, started=time.monotonic())
+                              folder=folder, entries=entries, integrity=mode, repairing=repairing, started=time.monotonic())
         reply = {"batch_id": batch, "files": {k: v["status"] for k, v in entries.items()}}
         if mode:
             reply.update(integrity=mode, conflicts=[k for k, v in entries.items() if v["target"] != k])
@@ -270,9 +315,12 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                     or (job["integrity"] and stamp(path) != item.get("verified"))):
                 abort(409, "Some files are unconfirmed. Retry before completing.")
         count = sum(i["status"] == "uploaded" for i in job["entries"].values())
-        g.stats["rules"][job["rule"]] = job["cutoff"]
-        g.stats["last_backup"] = utc()
-        event("Backup complete", count=count)
+        if job["repairing"]:
+            event("Repair complete", count=count)
+        else:
+            g.stats["rules"][job["rule"]] = job["cutoff"]
+            g.stats["last_backup"] = utc()
+            event("Backup complete", count=count)
         del pending[g.key]
         reply = {"through_ms": job["cutoff"], "uploaded": count, "skipped": len(job["entries"]) - count}
         if job["integrity"]:

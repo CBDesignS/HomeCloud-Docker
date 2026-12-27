@@ -95,6 +95,52 @@ class BackupTests(unittest.TestCase):
             through_ms=100, integrity="sha256", files=[dict(name="a.jpg", size=3)]))
         self.assertEqual(response.status_code, 400)
 
+    def test_read_only_health(self):
+        batch = self.check(None).json["batch_id"]
+        data = dict(mode="size", destination_id="photos",
+                    files=[dict(name="a.jpg", size=3, sha256=hashlib.sha256(b"new").hexdigest())])
+        state = self.config / "activity.json"
+        before = state.read_bytes()
+        def verify():
+            return self.call("files/verify", json=data).json["results"]
+        self.assertEqual(verify(), ["missing"])
+        original = self.media / "a.jpg"
+        original.write_bytes(b"old")
+        self.assertEqual(verify(), ["size"])
+        data["mode"] = "sha256"
+        self.assertEqual(verify(), ["different"])
+        original.write_bytes(b"new")
+        self.assertEqual(verify(), ["verified"])
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual(self.finish(batch).status_code, 200)
+        data["destination_id"] = "other"
+        self.assertEqual(self.call("files/verify", json=data).status_code, 403)
+
+    def test_repair_preserves_history(self):
+        self.finish(self.check(None, through=300).json["batch_id"])
+        before = self.call("device", method="GET").json
+        target = self.media / "a.jpg"
+        target.write_bytes(b"old")
+        data = dict(destination_id="photos", integrity="sha256", rule_id="camera", through_ms=1,
+                    files=[dict(name="a.jpg", size=3, sha256=hashlib.sha256(b"new").hexdigest())])
+        batch = self.call("files/repair", json=data).json["batch_id"]
+        self.assertEqual(self.upload(batch).status_code, 201)
+        self.assertEqual(self.finish(batch).status_code, 200)
+        self.assertEqual(target.read_bytes(), b"old")
+        data["mode"] = "sha256"
+        self.assertEqual(self.call("files/verify", json=data).json["results"], ["alternate"])
+        after = self.call("device", method="GET").json
+        for key in ("rules", "last_backup"):
+            self.assertEqual(before[key], after[key])
+
+    def test_verify_bounds(self):
+        row = dict(name="a.jpg", size=3)
+        for rows in ([], [row] * 501, [dict(name="../a", size=3)], [dict(name="a", size=0)]):
+            self.assertEqual(self.call("files/verify", json=dict(mode="size", destination_id="photos",
+                                                               files=rows)).status_code, 400)
+        self.assertEqual(self.call("files/verify", json=dict(mode="sha256", destination_id="photos",
+                                                            files=[row])).status_code, 400)
+
     def test_isolation_and_restart(self):
         batch = self.check(None).json["batch_id"]
         self.assertEqual(self.finish(batch, "two").status_code, 409)

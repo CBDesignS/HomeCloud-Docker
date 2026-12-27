@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — compatible with [HomeCloud Android v0.1.13](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
+**Development build — compatible with [HomeCloud Android v0.1.14](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
 ## Run locally with Docker Compose
 
@@ -91,7 +91,7 @@ Storage must support hard links for atomic publication. A forced shutdown can le
 
 ## Android diagnostics and retries
 
-Android 0.1.13 requires this Docker update. Its transfer check creates three small synthetic files, verifies the original and both conflict copies by download and checks repeat handling. It uses the independent `homecloud-transfer-test-v1` checkpoint.
+Android 0.1.14 requires this Docker update for health checks and repairs. Its transfer check creates three small synthetic files, verifies the original and both conflict copies by download and checks repeat handling. It uses the independent `homecloud-transfer-test-v1` checkpoint.
 
 Clients can recover a lost confirmation by reading `GET /api/v1/device`. When a checkpoint has not advanced, check filenames again before resending. In integrity mode the NAS rechecks matching filenames by size and digest. A partly uploaded file restarts from byte zero. Downloads can retry individual ranges while the file version remains unchanged.
 
@@ -118,6 +118,12 @@ The server keeps backup timestamps and the latest 100 activity entries in a priv
 | Delete or move a photo on the server after a successful backup | The next backup leaves it alone. It does not reappear in the original folder. |
 | Send a different photo with the same filename to the same folder | Verified clients preserve the original and store a separate conflict copy. |
 | Run a backup with no new media | Nothing is uploaded. |
+
+### Backup health API
+
+Authenticated clients POST to `/api/v1/files/verify` with `destination_id`, `mode` (size or sha256) and a list of 1–500 files with name, size and, for full checks, sha256. Responses echo the mode and return a results array in request order. Size checks return size, missing or different. Full checks return verified, alternate, missing, different or blocked. Alternate means an exact match in the deterministic conflict copy. Blocked means a differing file also occupies that alternate name. Verification leaves media, pending batches and backup history untouched.
+
+After user confirmation, POST a verified batch to `/api/v1/files/repair` with the same fields as files/check and a positive through_ms placeholder. Upload and complete as usual. Repairs require SHA-256, preserve existing files and record a repair event without changing the normal rule cutoff or last backup time. Keep repair and upload batches serial for each device.
 
 ### Verified backup protocol
 
