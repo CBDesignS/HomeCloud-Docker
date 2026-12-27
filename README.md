@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — pairing, manual backups and read-only Android browsing.** Create an administrator account, view free space and manage named destinations. Use separate test directories for now.
+**Development build — compatible with [HomeCloud Android v0.1.9](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
 ## Run locally with Docker Compose
 
@@ -83,6 +83,14 @@ Process one batch per phone at a time, up to 500 names and 512 KiB of JSON. Sort
 
 Storage must support hard links for atomic publication. A forced shutdown can leave hidden partial files. The single Docker worker handles one request at a time, so large uploads can delay dashboard requests. The worker timeout is 30 minutes.
 
+## Android diagnostics and retries
+
+Android 0.1.9 uses the existing API. No Docker rebuild is needed if original downloads already work. Basic diagnostics check the paired device and its allowed destinations. The optional **Test transfer** writes one small `HomeCloud-check-*.txt` file to a destination chosen by the user. It verifies a duplicate skip and compares the downloaded bytes. The file remains visible. This updates device activity and the test checkpoint `homecloud-transfer-test-v1`, independently of normal rule checkpoints.
+
+Clients can recover a lost confirmation by reading `GET /api/v1/device`. When a checkpoint has not advanced, check filenames again before resending. A repeated filename is skipped even if its contents differ. A partly uploaded file restarts from byte zero. Downloads can retry individual ranges while the file version remains unchanged.
+
+For fault-injection tests, place both development checkouts side by side and run the [Android loopback tests](https://github.com/CBDesignS/HomeCloud-Android/blob/development/README.md#test-without-a-nas). These tests run a disposable server and do not touch the installed NAS.
+
 ## PC simulation
 
 In a Python 3.12 virtual environment run `python -m pip install -r requirements-test.txt`, then `python -m unittest -v` and `python simulate_phone.py output photo1.jpg photo2.jpg photo3.jpg`. Supply three distinct sample images and a new output directory. The simulator starts a temporary HTTPS service on loopback, verifies QR pairing, permissions, interrupted uploads, retries and duplicates, then stops. Copies remain under `output/media/Camera Roll`. Keep this directory outside the repository.
@@ -120,13 +128,13 @@ All four GET endpoints require HTTPS, a device bearer token and a permitted `des
 
 ## Dashboard and photo browser
 
-The dashboard shows recent uploads, completed batches and available storage. Devices shows last contact and last completed backup. Photo browsing and additional folder management are planned.
+The dashboard shows recent uploads, completed batches and available storage. Devices shows last contact and last completed backup. Browsing is available in Android. Web dashboard photo browsing and additional folder management are planned.
 
 HomeCloud can only browse storage made available to the container. Folder changes require both a writable mount and permission from the host filesystem. If access is denied, the dashboard will explain which action failed and leave the folder alone. The service must never elevate its privileges or change ownership to bypass permissions.
 
 ## Scope and future development
 
-The first release will use authenticated HTTPS on the local network. Remote access and advanced photo management can be added later without changing the basic backup workflow.
+HomeCloud uses authenticated HTTPS on the local network. Remote access and advanced photo management are future features.
 
 ### Automatic server discovery (planned)
 
