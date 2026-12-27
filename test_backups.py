@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -47,6 +48,52 @@ class BackupTests(unittest.TestCase):
 
     def finish(self, batch, phone="one"):
         return self.call("backup/complete", phone, json=dict(batch_id=batch))
+
+    def verified(self, payload=b"new", name="a.jpg"):
+        row = dict(name=name, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        return self.call("files/check", json=dict(destination_id="photos", rule_id="camera",
+                         through_ms=100, integrity="sha256", files=[row]))
+
+    def test_keep_both_and_repeat(self):
+        original = self.media / "a.jpg"
+        for contents in (b"old", b"longer"):
+            original.write_bytes(contents)
+            batch = self.verified().json
+            self.assertEqual(batch["conflicts"], ["a.jpg"])
+            if contents == b"old":
+                self.assertEqual(self.upload(batch["batch_id"]).status_code, 201)
+            else:
+                self.assertEqual(batch["files"]["a.jpg"], "exists")
+            self.assertEqual(self.finish(batch["batch_id"]).json["integrity"], "sha256")
+            self.assertEqual(original.read_bytes(), contents)
+            copies = list(self.media.glob("*HomeCloud*"))
+            self.assertEqual(len(copies), 1)
+            self.assertEqual(copies[0].read_bytes(), b"new")
+        copies[0].write_bytes(b"bad")
+        self.assertEqual(self.verified().status_code, 409)
+        self.assertEqual(copies[0].read_bytes(), b"bad")
+
+    def test_integrity_does_not_confirm_changes(self):
+        batch = self.verified(b"abc").json["batch_id"]
+        self.assertEqual(self.upload(batch).status_code, 422)
+        self.assertFalse(list(self.media.iterdir()))
+        self.assertEqual(self.finish(batch).status_code, 409)
+        batch = self.verified().json["batch_id"]
+        target = self.media / "a.jpg"
+        target.write_bytes(b"old")
+        self.assertEqual(self.upload(batch).status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 409)
+        target.write_bytes(b"new")
+        batch = self.verified().json
+        self.assertEqual(batch["files"]["a.jpg"], "exists")
+        target.write_bytes(b"replaced")
+        self.assertEqual(self.finish(batch["batch_id"]).status_code, 409)
+        self.assertEqual(self.call("device", method="GET").json["rules"], {})
+
+    def test_integrity_requires_hash(self):
+        response = self.call("files/check", json=dict(destination_id="photos", rule_id="camera",
+            through_ms=100, integrity="sha256", files=[dict(name="a.jpg", size=3)]))
+        self.assertEqual(response.status_code, 400)
 
     def test_isolation_and_restart(self):
         batch = self.check(None).json["batch_id"]

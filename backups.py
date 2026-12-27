@@ -1,4 +1,6 @@
 """Single-worker backup API. Only completed checkpoints survive a restart."""
+import hashlib
+from pathlib import Path
 import json
 import os
 import re
@@ -101,6 +103,30 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             abort(409, "Filename conflicts with a folder or link.")
         return path.is_file()
 
+    def stamp(path):
+        info = path.stat(follow_symlinks=False)
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def identical(path, entry):
+        before = stamp(path)
+        if before[2] != entry["size"]:
+            return False
+        with path.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if stamp(path) != before:
+            abort(409, "File changed during verification.")
+        if actual != entry["sha256"]:
+            return False
+        entry["verified"] = before
+        return True
+
+    def alternate(name, digest):
+        stem, ext = os.path.splitext(name)
+        if len(ext.encode()) > 32:
+            stem, ext = name, ""
+        suffix = f" (HomeCloud {digest[:16]}){ext}"
+        return stem.encode()[:255 - len(suffix.encode())].decode(errors="ignore") + suffix
+
     @api.post("/files/check")
     def check():
         request.max_content_length = 512 * 1024
@@ -116,7 +142,11 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             abort(409, "Checkpoint cannot move backwards.")
         if not isinstance(files, list) or len(files) > 500:
             abort(400, "Send up to 500 files per batch.")
+        mode = data.get("integrity")
+        if mode not in (None, "sha256"):
+            abort(400, "Unsupported integrity mode.")
         entries = {}
+        targets = set()
         for item in files:
             if not isinstance(item, dict):
                 abort(400)
@@ -128,12 +158,31 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 abort(400, "Invalid file size.")
             if modified is not None and (type(modified) is not int or not 0 <= modified <= 9223372036854):
                 abort(400, "Invalid modification time.")
-            entries[name] = dict(size=size, modified=modified,
-                                 status="exists" if regular(folder / name) else "upload")
+            entry = dict(size=size, modified=modified, target=name)
+            exists = regular(folder / name)
+            if mode:
+                digest = item.get("sha256")
+                if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+                    abort(400, "Expected a SHA-256 digest.")
+                entry["sha256"] = digest
+                if exists and not identical(folder / name, entry):
+                    entry["target"] = alternate(name, digest)
+                    other = folder / entry["target"]
+                    exists = regular(other)
+                    if exists and not identical(other, entry):
+                        abort(409, "Conflict copy name already occupied.")
+            if entry["target"] in targets:
+                abort(409, "Two files resolve to the same name.")
+            targets.add(entry["target"])
+            entry["status"] = "exists" if exists else "upload"
+            entries[name] = entry
         batch = uuid4().hex
         pending[g.key] = dict(id=batch, rule=rule, cutoff=cutoff, destination=g.row["id"],
-                              folder=folder, entries=entries, started=time.monotonic())
-        return {"batch_id": batch, "files": {k: v["status"] for k, v in entries.items()}}
+                              folder=folder, entries=entries, integrity=mode, started=time.monotonic())
+        reply = {"batch_id": batch, "files": {k: v["status"] for k, v in entries.items()}}
+        if mode:
+            reply.update(integrity=mode, conflicts=[k for k, v in entries.items() if v["target"] != k])
+        return reply
 
     def get_batch(identifier):
         job = pending.get(g.key)
@@ -150,8 +199,10 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         entry = job["entries"].get(name)
         if not entry:
             abort(400, "File not in batch.")
-        target = job["folder"] / name
+        target = job["folder"] / entry["target"]
         if regular(target):
+            if job["integrity"] and not identical(target, entry):
+                abort(409, "Destination changed. Check again.")
             if entry["status"] == "upload":
                 entry["status"] = "exists"
             return {"status": "exists"}
@@ -168,13 +219,18 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             with tempfile.NamedTemporaryFile(dir=job["folder"], prefix=".homecloud-",
                                              suffix=".part", delete=False) as output:
                 stage = output.name
+                checksum = hashlib.sha256() if job["integrity"] else None
                 remaining = size
                 while remaining:
                     block = request.stream.read(min(remaining, 256 * 1024))
                     if not block:
                         abort(400, "Incomplete upload.")
+                    if checksum:
+                        checksum.update(block)
                     output.write(block)
                     remaining -= len(block)
+                if checksum and checksum.hexdigest() != entry["sha256"]:
+                    abort(422, "Upload differs from the scanned file.")
                 output.flush()
                 os.fsync(output.fileno())
             if entry["modified"] is not None:
@@ -184,14 +240,22 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 os.chmod(stage, 0o640)
             # Atomic create-if-absent. Never replace a file another writer just added.
             try:
+                staged = stamp(Path(stage))
                 os.link(stage, target)
             except FileExistsError:
-                if not regular(target):
+                if not regular(target) or (job["integrity"] and not identical(target, entry)):
                     abort(409)
                 entry["status"] = "exists"
                 return {"status": "exists"}
+            os.unlink(stage)
+            stage = None
+            if job["integrity"]:
+                linked = stamp(target)
+                if linked[:4] != staged[:4]:
+                    abort(409, "File changed during publication.")
+                entry["verified"] = linked
             entry["status"] = "uploaded"
-            event("Uploaded", name)
+            event("Uploaded", entry["target"])
             return {"status": "uploaded"}, 201
         finally:
             if stage:
@@ -201,14 +265,19 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
     def complete():
         job = get_batch(body().get("batch_id"))
         for name, item in job["entries"].items():
-            if item["status"] == "upload" or not regular(job["folder"] / name):
+            path = job["folder"] / item["target"]
+            if (item["status"] == "upload" or not regular(path)
+                    or (job["integrity"] and stamp(path) != item.get("verified"))):
                 abort(409, "Some files are unconfirmed. Retry before completing.")
         count = sum(i["status"] == "uploaded" for i in job["entries"].values())
         g.stats["rules"][job["rule"]] = job["cutoff"]
         g.stats["last_backup"] = utc()
         event("Backup complete", count=count)
         del pending[g.key]
-        return {"through_ms": job["cutoff"], "uploaded": count, "skipped": len(job["entries"]) - count}
+        reply = {"through_ms": job["cutoff"], "uploaded": count, "skipped": len(job["entries"]) - count}
+        if job["integrity"]:
+            reply["integrity"] = job["integrity"]
+        return reply
 
     register_browser(api, root, directory, safe_name)
     app.register_blueprint(api)

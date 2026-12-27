@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — compatible with [HomeCloud Android v0.1.12](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
+**Development build — compatible with [HomeCloud Android v0.1.13](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
 ## Run locally with Docker Compose
 
@@ -62,7 +62,7 @@ Treat the pairing QR like a temporary password. Whoever redeems it first gains t
 
 ### Release checks
 
-Keep this development build on a trusted LAN. Use one destination per source when filenames could overlap. HomeCloud skips matching names even when content differs. Verify a restore before relying on the backup.
+Keep this development build on a trusted LAN. Use one destination per source when filenames could overlap. Update older clients before relying on conflict protection. Verify a restore before relying on the backup.
 
 The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. Before public distribution, choose a licence for this repository, promote reviewed sources to the default branch and verify the image on the target ARM64 NAS. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/development/RELEASE_READINESS.md).
 
@@ -82,7 +82,7 @@ Use HTTPS and the paired Bearer token for all requests below except public servi
  "files":[{"name":"IMG 001.jpg","size":12000,"modified_ms":1799999999000}]}
 ```
 
-3. The response includes `batch_id` and a `files` map from filename to `exists` or `upload`. For each missing file, PUT raw bytes to `/files/upload?batch_id=...&name=...` with URL-encoded values, matching Content-Length and Content-Type `application/octet-stream`. Expect 201 for a new file or 200 for an existing file. Even different content under the same name is skipped. Use ordinary visible filenames without path separators or colons, up to 255 UTF-8 bytes. Size must be 1 byte to 64 GiB. Modification time is optional.
+3. The response includes `batch_id` and a `files` map from filename to `exists` or `upload`. For each missing file, PUT raw bytes to `/files/upload?batch_id=...&name=...` with URL-encoded values, matching Content-Length and Content-Type `application/octet-stream`. Expect 201 for a new file or 200 for an existing file. Clients without integrity mode retain the legacy name-only policy. Use ordinary visible filenames without path separators or colons, up to 255 UTF-8 bytes. Size must be 1 byte to 64 GiB. Modification time is optional.
 4. POST `{"batch_id":"..."}` to `/backup/complete`. Only success confirms the returned `through_ms`, `uploaded` and `skipped` counts for that batch. An empty scan can also be confirmed. Retry interrupted files before completing. On a lost response, read the checkpoint again and recheck outstanding names. A fresh check replaces the phone's previous batch. Batches expire after 24 hours or server restart.
 
 Process one batch per phone at a time, up to 500 names and 512 KiB of JSON. Sort by capture time and advance only through fully covered timestamps. For a timestamp split across batches, hold the cutoff back until the last part succeeds. The client is responsible for selecting new files and supplying a safe cutoff. The server cannot tell which photos the client omitted.
@@ -91,9 +91,9 @@ Storage must support hard links for atomic publication. A forced shutdown can le
 
 ## Android diagnostics and retries
 
-Android 0.1.9 uses the existing API. No Docker rebuild is needed if original downloads already work. Basic diagnostics check the paired device and its allowed destinations. The optional **Test transfer** writes one small `HomeCloud-check-*.txt` file to a destination chosen by the user. It verifies a duplicate skip and compares the downloaded bytes. The file remains visible. This updates device activity and the test checkpoint `homecloud-transfer-test-v1`, independently of normal rule checkpoints.
+Android 0.1.13 requires this Docker update. Its transfer check creates three small synthetic files, verifies the original and both conflict copies by download and checks repeat handling. It uses the independent `homecloud-transfer-test-v1` checkpoint.
 
-Clients can recover a lost confirmation by reading `GET /api/v1/device`. When a checkpoint has not advanced, check filenames again before resending. A repeated filename is skipped even if its contents differ. A partly uploaded file restarts from byte zero. Downloads can retry individual ranges while the file version remains unchanged.
+Clients can recover a lost confirmation by reading `GET /api/v1/device`. When a checkpoint has not advanced, check filenames again before resending. In integrity mode the NAS rechecks matching filenames by size and digest. A partly uploaded file restarts from byte zero. Downloads can retry individual ranges while the file version remains unchanged.
 
 For fault-injection tests, place both development checkouts side by side and run the [Android loopback tests](https://github.com/CBDesignS/HomeCloud-Android/blob/development/README.md#test-without-a-nas). These tests run a disposable server and do not touch the installed NAS.
 
@@ -105,7 +105,7 @@ In a Python 3.12 virtual environment run `python -m pip install -r requirements-
 
 1. **Start from a date you choose.** Choose an earlier date to include existing photos and videos, or start from today for new captures only.
 2. **Send only new files.** After the first run, the phone selects media taken since its last successful backup. Each backup rule on each device has its own saved timestamp.
-3. **Check the destination filename.** If that exact name already exists in the selected folder, skip the upload. Otherwise, preserve the original filename, capitalisation, extension, file contents and embedded metadata.
+3. **Check the destination filename.** Verified backups keep both versions of a conflicting name.
 4. **Confirm the transfer.** An incomplete upload must never appear under the final filename. A failed transfer stays eligible for retry, and the saved timestamp must never advance past it. Files captured during a run remain eligible for the next one.
 
 The server keeps backup timestamps and the latest 100 activity entries in a private file named `activity.json` that survives container updates. No photo database, checksum catalogue or continuous library scan is required.
@@ -116,10 +116,14 @@ The server keeps backup timestamps and the latest 100 activity entries in a priv
 | --- | --- |
 | Delete a photo from the phone | The server copy stays in place. HomeCloud never restores files to the phone. |
 | Delete or move a photo on the server after a successful backup | The next backup leaves it alone. It does not reappear in the original folder. |
-| Send a different photo with the same filename to the same folder | HomeCloud skips it rather than overwriting the existing file. |
+| Send a different photo with the same filename to the same folder | Verified clients preserve the original and store a separate conflict copy. |
 | Run a backup with no new media | Nothing is uploaded. |
 
-**Filename matching has a trade-off.** HomeCloud does not compare file contents. If two phones use the same naming scheme, choose a separate destination for each phone to avoid skipping different photos with identical names.
+### Verified backup protocol
+
+Update the server before Android. Send `"integrity":"sha256"` on the check request with a 64-character lowercase hex `sha256` field per file. Require the same integrity marker on check and completion responses. Check replies include a `conflicts` array of source names. Use the original source name for PUT even when a conflict is reported.
+
+The NAS checks existing file sizes and compares SHA-256 for equal sizes. Differing content uses a deterministic HomeCloud suffix with the first 16 digest characters, shortening the stem to fit when needed. The full digest decides whether the alternate can be reused. Occupied alternatives with different content or destination changes stop the batch. The server verifies uploaded bytes before atomic creation, rejects a mismatched upload with HTTP 422 and checks file identity and metadata again before confirmation. Retry an incomplete batch after resolving any conflicts. Legacy clients without the marker still skip by name. This feature applies only to files submitted by the client and does not audit old checkpoints.
 
 ## Read-only Android browser
 
