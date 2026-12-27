@@ -125,6 +125,39 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(browse("files/preview", **photo).status_code, 403)
         self.assertEqual(read_video().status_code, 403)
 
+    def test_original(self):
+        name = "Café + film & notes.dat"
+        target = self.media / name
+        target.write_bytes(b"0123456789")
+        args = dict(destination_id="photos")
+        def metadata():
+            return self.call("files", method="GET", query_string=args).json["files"][0]
+        def get(span="bytes=0-3", token="one", **overrides):
+            headers = {"Authorization": "Bearer " + token}
+            if span:
+                headers["Range"] = span
+            return self.client.get("/api/v1/files/original", headers=headers,
+                                   query_string={**args, **overrides})
+        args.update(name=name, version=metadata()["version"])
+        self.assertEqual(get().headers["Content-Range"], "bytes 0-3/10")
+        self.assertEqual(get().data + get("bytes=4-9").data, target.read_bytes())
+        self.assertEqual(get(token="unknown").status_code, 401)
+        self.assertEqual(get(destination_id="other").status_code, 403)
+        self.assertEqual(get(name="../settings.json").status_code, 400)
+        self.assertEqual(get("bytes=11-12").status_code, 416)
+        self.assertEqual(get(None).status_code, 416)
+        target.write_bytes(b"")
+        self.assertEqual(get().status_code, 409)
+        args["version"] = metadata()["version"]
+        self.assertEqual(get(None).status_code, 200)
+        self.assertEqual(get(None).data, b"")
+        target.write_bytes(b"a" * (4194304 + 1))
+        args["version"] = metadata()["version"]
+        self.assertEqual(get("bytes=0-4194304").status_code, 416)
+        self.phones["one"]["allowed"] = []
+        self.save()
+        self.assertEqual(get().status_code, 403)
+
     def test_browser_pages(self):
         for i in range(103):
             (self.media / f"{i:03d}.txt").write_bytes(b"abc")

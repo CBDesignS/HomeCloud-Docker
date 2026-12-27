@@ -60,7 +60,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         g.key, g.phone = authenticate()
         g.options = {row["id"]: row for row in load()["destinations"]
                      if row["id"] in g.phone["allowed"]}
-        if request.endpoint in ("backup.list_files", "backup.preview", "backup.video"):
+        if request.endpoint in ("backup.list_files", "backup.preview", "backup.video", "backup.original"):
             return
         g.activity = read()
         g.stats = g.activity["phones"].setdefault(g.key, {"rules": {}})

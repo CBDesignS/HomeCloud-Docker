@@ -45,7 +45,7 @@ def register_browser(api, root, directory, safe_name):
     def opened(expected):
         folder = directory(request.args.get("destination_id"))
         name = request.args.get("name", "")
-        if not visible(name) or kind(name) != expected:
+        if not visible(name) or (expected is not None and kind(name) != expected):
             abort(400)
         with anchored(root, folder) as parent:
             try:
@@ -116,15 +116,25 @@ def register_browser(api, root, directory, safe_name):
 
     @api.get("/files/video")
     def video():
-        with opened("video") as (stream, size):
+        return read_range("video", 1024 * 1024)
+
+    @api.get("/files/original")
+    def original():
+        return read_range(None, 4 * 1024 * 1024)
+
+    def read_range(expected, limit):
+        with opened(expected) as (stream, size):
+            if size == 0 and expected is None and "Range" not in request.headers:
+                return Response(b"", mimetype="application/octet-stream",
+                                headers={"X-Content-Type-Options": "nosniff"})
             requested = request.range
             span = requested.range_for_length(size) if requested else None
-            if not span or span[1] - span[0] > 1024 * 1024:
+            if not span or span[1] - span[0] > limit:
                 abort(416)
             start, stop = span
             stream.seek(start)
             chunk = stream.read(stop - start)
-            if len(chunk) != stop - start:
+            if len(chunk) != stop - start or version(os.fstat(stream.fileno())) != request.args["version"]:
                 abort(409)
         return Response(chunk, status=206, mimetype="application/octet-stream", headers={
             "Content-Range": f"bytes {start}-{stop - 1}/{size}", "Accept-Ranges": "bytes",

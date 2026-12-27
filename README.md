@@ -111,11 +111,12 @@ The server keeps backup timestamps and the latest 100 activity entries in a priv
 
 **Review device permissions before updating.** Paired phones can browse all visible files directly inside their allowed destinations, including files from other devices. Separate private collections into separate destinations. Rebuild the container with `docker compose up -d --build homecloud` using the same configuration and storage mounts. No re-pairing is required.
 
-All three GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They do not follow links or descend into subdirectories. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409.
+All four GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They do not follow links or descend into subdirectories. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409. A permitted phone can download original files from the entire destination, including files saved by other devices.
 
 - `/api/v1/files?destination_id=…&sort=date&offset=0` returns total count, bytes and at most 100 entries ordered newest first. Use `sort=name` for alphabetical order.
 - `/api/v1/files/preview` returns a JPEG thumbnail up to 320 pixels or a preview up to 2048 pixels with `size=large`. Unsupported images show metadata only.
 - `/api/v1/files/video` accepts a single HTTP byte range of up to 1 MiB. Playback depends on the Android decoder.
+- `/api/v1/files/original` returns the original bytes for any listed file. Send a single HTTP byte range of up to 4 MiB for each request. An empty file accepts a GET without a range. Permissions and version are checked per request. Downloads do not edit files or advance backup checkpoints.
 
 ## Dashboard and photo browser
 
