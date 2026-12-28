@@ -2,7 +2,13 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Development build — compatible with [HomeCloud Android v0.1.14](https://github.com/CBDesignS/HomeCloud-Android/tree/development).** The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
+**Private beta preparation · [Android v0.1.16](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
+
+![HomeCloud server dashboard with three sample destinations](docs/dashboard.png)
+
+**First trial** — Set up the server below, then open **Storage Settings** and add an empty **Mobile Files** folder. In **Devices**, create an invitation restricted to that destination. Scan it from HomeCloud Android and confirm the address. Try a small backup and restore before trusting the setup with originals.
 
 ## Run locally with Docker Compose
 
@@ -64,11 +70,22 @@ Treat the pairing QR like a temporary password. Whoever redeems it first gains t
 
 Keep this development build on a trusted LAN. Use one destination per source when filenames could overlap. Update older clients before relying on conflict protection. Verify a restore before relying on the backup.
 
-The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. Before public distribution, choose a licence for this repository, promote reviewed sources to the default branch and verify the image on the target ARM64 NAS. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/development/RELEASE_READINESS.md).
+The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. The workflow also runs the Python tests. Before public distribution, verify an isolated upgrade and recovery on ARM64. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/main/RELEASE_READINESS.md).
 
 ### Local application tests
 
 In a Python 3.12 virtual environment, run `python -m pip install -r requirements.txt` and `python -m unittest -v`. Tests use temporary folders and Flask's test client. They do not build or start a Docker container.
+
+## Troubleshooting and recovery
+
+| Symptom | What to check |
+| --- | --- |
+| Phone cannot reach the server | Use the host LAN address and published port. Check Wi-Fi client isolation and the host firewall. Keep the port closed to the internet. |
+| Setup QR expired | Open the newest link in the container logs. To add a phone to an existing server, use Devices instead. |
+| A folder is missing | Check the storage mount, numeric user and group, and the device's allowed destinations. Refresh destinations on the phone. |
+| Certificate warning after a move | Stop and compare the fingerprint with the server logs. After an intentional certificate change, revoke obsolete credentials and pair again. |
+
+For a recovery drill, stop writes and back up the entire private configuration directory, Compose settings and storage independently. Protect these copies like credentials. Restore to separate paths on an isolated host with the same directory layout and ownership. Keep the test server off the production network. Verify the fingerprint and settings, test a disposable device with Mobile Files, then compare a restored file with its source. Avoid running two servers with the same device credentials on the LAN. Keep a separate backup of important originals.
 
 ## Backup API v1
 

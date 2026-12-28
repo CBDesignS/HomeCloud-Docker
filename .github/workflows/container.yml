@@ -1,7 +1,7 @@
 name: HomeCloud container check
 on:
   push:
-    branches: [development]
+    branches: [development, main]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +15,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Test setup, pairing, backup and restore with temporary storage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/test-env"
+          "$RUNNER_TEMP/test-env/bin/pip" install -r requirements-test.txt
+          "$RUNNER_TEMP/test-env/bin/python" -m unittest discover
       - name: Start an isolated first-run server and verify HTTPS
         run: |
           set -euo pipefail
