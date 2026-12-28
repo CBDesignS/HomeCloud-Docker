@@ -156,15 +156,16 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
                     abort(400)
                 entry = dict(size=size, sha256=digest)
-                if exists and identical(path, entry):
+                # A matching suffix is a lookup hint only. Verify all 256 bits.
+                # Avoid reading two entire videos for a known conflict copy.
+                other = folder / alternate(name, digest)
+                candidate = not other.is_symlink() and other.is_file()
+                if candidate and identical(other, entry):
+                    status = "alternate"
+                elif exists and identical(path, entry):
                     status = "verified"
-                else:
-                    other = folder / alternate(name, digest)
-                    if regular(other):
-                        if identical(other, entry):
-                            status = "alternate"
-                        elif exists:
-                            status = "blocked"
+                elif exists and (candidate or other.is_symlink() or other.exists()):
+                    status = "blocked"
             results.append(status)
         return {"mode": mode, "results": results}
 

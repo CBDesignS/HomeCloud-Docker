@@ -128,7 +128,15 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.finish(batch).status_code, 200)
         self.assertEqual(target.read_bytes(), b"old")
         data["mode"] = "sha256"
-        self.assertEqual(self.call("files/verify", json=data).json["results"], ["alternate"])
+        with patch("backups.hashlib.file_digest", wraps=hashlib.file_digest) as hashing:
+            self.assertEqual(self.call("files/verify", json=data).json["results"], ["alternate"])
+            self.assertEqual(hashing.call_count, 1)
+        # Never trust the short digest embedded in a filename.
+        copy = next(self.media.glob("*HomeCloud*"))
+        copy.write_bytes(b"bad")
+        self.assertEqual(self.call("files/verify", json=data).json["results"], ["blocked"])
+        target.write_bytes(b"new")
+        self.assertEqual(self.call("files/verify", json=data).json["results"], ["verified"])
         after = self.call("device", method="GET").json
         for key in ("rules", "last_backup"):
             self.assertEqual(before[key], after[key])
