@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -53,6 +54,46 @@ class SetupTest(unittest.TestCase):
         with self.client.session_transaction() as session:
             values["csrf"] = session["csrf"]
         return self.client.post(url, data=values, follow_redirects=True)
+
+    def test_browser_headers(self):
+        for response in (self.page, self.client.get("/api/v1/status"), self.client.get("/missing")):
+            headers = response.headers
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+            self.assertEqual(headers["X-Frame-Options"], "DENY")
+            self.assertIn("object-src 'none'", headers["Content-Security-Policy"])
+            self.assertIn("camera=()", headers["Permissions-Policy"])
+
+    def test_restore_mobile_files(self):
+        self.login()
+        folder = self.root / "Mobile Files"
+        folder.mkdir()
+        sample = folder / "sample.bin"
+        sample.write_bytes(bytes(range(256)))
+        self.post("/storage", action="save", label="Mobile Files", path=folder.name,
+                  destination_id="")
+        saved = json.loads((self.config / "settings.json").read_text())
+        key = saved["destinations"][0]["id"]
+        self.post("/devices", action="generate", name="Fixture", allowed=key)
+        with patch("devices.qr_image", side_effect=lambda text: text), \
+             patch("devices.ssl.PEM_cert_to_DER_cert", return_value=b"test"):
+            (self.config / "cert.pem").write_text("demo")
+            code = json.loads(self.client.get("/devices/qr").data)["code"]
+        phone = self.client.post("/api/v1/pair", json={"code": code}).json
+        with tempfile.TemporaryDirectory() as tmp:
+            config = shutil.copytree(self.config, Path(tmp) / "config",
+                                     ignore=shutil.ignore_patterns("storage"))
+            storage = shutil.copytree(self.root, Path(tmp) / "storage")
+            server = create_app(config, storage)
+            server.config.update(TESTING=True, PREFERRED_URL_SCHEME="https")
+            restored = server.test_client()
+            self.assertEqual(restored.get("/devices").status_code, 403)
+            self.assertEqual(restored.post("/api/v1/pair", json={"code": code}).status_code, 403)
+            reply = restored.get("/api/v1/destinations", headers={
+                "Authorization": "Bearer " + phone["token"]})
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(reply.json["destinations"], [{"id": key, "label": "Mobile Files"}])
+            self.assertEqual((storage / folder.name / sample.name).read_bytes(), sample.read_bytes())
 
     def test_access(self):
         for url in ["/storage", "/folders"]:

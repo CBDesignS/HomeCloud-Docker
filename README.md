@@ -2,13 +2,23 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Private beta preparation · [Android v0.1.16](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**Private beta preparation · [Android v0.1.17](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
 
 The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
 ![HomeCloud server dashboard with three sample destinations](docs/dashboard.png)
 
 **First trial** — Set up the server below, then open **Storage Settings** and add an empty **Mobile Files** folder. In **Devices**, create an invitation restricted to that destination. Scan it from HomeCloud Android and confirm the address. Try a small backup and restore before trusting the setup with originals.
+
+## Preserve photo and video locations
+
+On Android 10 or newer, ask each phone owner to open **Backup rules → Allow original media** before the first photo or video backup. Android can hide GPS tags when an app reads media. HomeCloud requests the original automatically once the owner grants permission. Limited access can expire. For unattended backups, choose **Allow all** if comfortable sharing embedded locations with people who can access those NAS files.
+
+The server verifies the bytes sent by the phone. It cannot recreate missing GPS tags. If a filtered copy and an original differ, HomeCloud keeps both to avoid overwriting data. Review older copies with **Full verification** on the phone before making repairs. No Docker setting is needed.
+
+## Server changes for Android v0.1.17
+
+Browser responses prevent content type guessing and embedding in frames, and disable access to the camera, microphone and location in the web page. The Android QR scanner uses its own camera permission. The recovery test restores separate configuration and storage copies and checks that a paired device retains access to Mobile Files while a used invitation stays invalid.
 
 ## Run locally with Docker Compose
 
