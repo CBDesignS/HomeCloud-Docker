@@ -2,7 +2,9 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**Private beta preparation · [Android v0.1.17](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.0 Public Beta · [Android v0.2.0](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+[Release notes and upgrades](RELEASE_NOTES.md) · [Security](SECURITY.md) · [Third-party software](THIRD_PARTY.md)
 
 The server supports pairing, manual and scheduled phone backups, browsing, original downloads and transfer checks. Use separate destinations for testing.
 
@@ -16,7 +18,7 @@ On Android 10 or newer, ask each phone owner to open **Backup rules → Allow or
 
 The server verifies the bytes sent by the phone. It cannot recreate missing GPS tags. If a filtered copy and an original differ, HomeCloud keeps both to avoid overwriting data. Review older copies with **Full verification** on the phone before making repairs. No Docker setting is needed.
 
-## Server changes for Android v0.1.17
+## Server protections
 
 Browser responses prevent content type guessing and embedding in frames, and disable access to the camera, microphone and location in the web page. The Android QR scanner uses its own camera permission. The recovery test restores separate configuration and storage copies and checks that a paired device retains access to Mobile Files while a used invitation stays invalid.
 
@@ -78,9 +80,9 @@ Treat the pairing QR like a temporary password. Whoever redeems it first gains t
 
 ### Release checks
 
-Keep this development build on a trusted LAN. Use one destination per source when filenames could overlap. Update older clients before relying on conflict protection. Verify a restore before relying on the backup.
+Keep this beta on a trusted LAN. Use one destination per source when filenames could overlap. Update older clients before relying on conflict protection. Verify a restore before relying on the backup.
 
-The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. The workflow also runs the Python tests. Before public distribution, verify an isolated upgrade and recovery on ARM64. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/main/RELEASE_READINESS.md).
+The [container check](.github/workflows/container.yml) builds a disposable image and checks the HTTPS status endpoint on a GitHub Linux runner using temporary directories. It does not publish an image or contact an installed NAS. The workflow also runs the Python tests. An isolated ARM64 recovery check passed on the previous build. Verify your own recovery process before relying on this service. See the [Android readiness review](https://github.com/CBDesignS/HomeCloud-Android/blob/main/RELEASE_READINESS.md).
 
 ### Local application tests
 
