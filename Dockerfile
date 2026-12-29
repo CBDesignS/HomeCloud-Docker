@@ -9,6 +9,6 @@ COPY discovery.py backups.py browse.py bootstrap.py devices.py app.py start.sh .
 COPY templates/ templates/
 COPY static/ static/
 # Source archives may have been extracted with umask 077.
-RUN chmod 755 /app templates static && chmod 644 backups.py browse.py bootstrap.py devices.py app.py start.sh templates/*.html static/*.css static/*.js
+RUN chmod 755 /app templates static && chmod 644 discovery.py backups.py browse.py bootstrap.py devices.py app.py start.sh templates/*.html static/*.css static/*.js
 USER 1000:1000
 ENTRYPOINT ["sh","start.sh"]
