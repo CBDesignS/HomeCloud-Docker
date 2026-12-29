@@ -8,3 +8,4 @@
 !static/
 !backups.py
 !browse.py
+!discovery.py

@@ -1,0 +1,7 @@
+# Linux hosts only. Apply after compose.yaml with docker compose -f ... -f ...
+services:
+  homecloud:
+    network_mode: host
+    ports: !reset []
+    environment:
+      HC_LAN_DISCOVERY: "1"

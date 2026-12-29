@@ -6,6 +6,7 @@ HomeCloud's MIT licence covers its own source. Dependencies retain their own lic
 | --- | --- |
 | Flask, Werkzeug, Jinja2, MarkupSafe, itsdangerous, Click, Blinker | BSD-3-Clause |
 | Gunicorn | MIT |
+| Zeroconf | LGPL-2.1-or-later, [source](https://github.com/python-zeroconf/python-zeroconf) |
 | Segno | BSD-3-Clause |
 | Pillow | MIT-CMU |
 | Packaging | Apache-2.0 or BSD-2-Clause |

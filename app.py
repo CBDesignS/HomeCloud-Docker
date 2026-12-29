@@ -1,5 +1,6 @@
 from backups import register_backups
 from bootstrap import SetupWindow
+from discovery import configured
 from devices import register_devices, qr_image
 import json
 import os
@@ -51,6 +52,9 @@ def create_app(config_dir="/config", storage_dir="/storage"):
     config, root = Path(config_dir), Path(storage_dir)
     settings = config / "settings.json"
     setup = SetupWindow(settings)
+    discovery = configured()
+    if not settings.exists():
+        discovery.update("setup", "HomeCloud Setup")
 
     @app.after_request
     def protect(response):
@@ -211,6 +215,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                     record = dict(name=name, user=user, destinations=[],
                                   password_hash=generate_password_hash(password))
                     setup.finish(session.get("setup_ticket"), lambda: save(record))
+                    discovery.update()
                 elif not check_password_hash(saved["password_hash"], password) or user != saved["user"]:
                     raise ValueError("Incorrect username or password.")
                 session.clear()
@@ -226,6 +231,6 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         return render_template("home.html", saved=saved, error=error, csrf=csrf,
                                unlocked=not saved and setup.remaining(session.get("setup_ticket"))), 400 if error else 200
 
-    authenticate = register_devices(app, config, load, save)
+    authenticate = register_devices(app, config, load, save, discovery)
     register_backups(app, root, config, load, authenticate, existing_folder, safe_name)
     return app

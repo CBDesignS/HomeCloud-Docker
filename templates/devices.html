@@ -11,6 +11,7 @@
   <small>{{ saved.name }}</small>
   <h1>Devices</h1>
   <p>Pair each phone separately. Phones can share the same backup folders.</p>
+  <p>LAN discovery · {{ discovery }}. {% if discovery == 'Disabled' %}Scan the QR directly.{% else %}While an invitation is open, nearby devices can see the server name and address. Pairing still requires the QR.{% endif %}</p>
   {% if invite %}
     <section class="qr" id="pairing" data-seconds="{{ remaining }}">
       <h2>Pair {{ invite.name }}</h2>

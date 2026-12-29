@@ -1,11 +1,11 @@
 FROM python:3.12-slim
-LABEL org.opencontainers.image.version="0.2.0"
+LABEL org.opencontainers.image.version="0.2.2"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1 && python -m pip install --no-cache-dir -r requirements.txt
-COPY backups.py browse.py bootstrap.py devices.py app.py start.sh ./
+COPY discovery.py backups.py browse.py bootstrap.py devices.py app.py start.sh ./
 COPY templates/ templates/
 COPY static/ static/
 # Source archives may have been extracted with umask 077.

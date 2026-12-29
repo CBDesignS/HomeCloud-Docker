@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.0 Public Beta · [Android v0.2.0](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.2 Public Beta · [Android v0.2.2](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
 
 [Release notes and upgrades](RELEASE_NOTES.md) · [Security](SECURITY.md) · [Third-party software](THIRD_PARTY.md)
 
@@ -181,10 +181,19 @@ HomeCloud can only browse storage made available to the container. Folder change
 
 HomeCloud uses authenticated HTTPS on the local network. Remote access and advanced photo management are future features.
 
-### Automatic server discovery (planned)
+### Optional LAN discovery on Linux
 
-Use mDNS/DNS-SD on the local LAN during initial setup. Stop advertising when setup finishes. After that, advertise only while a device invitation is active, for up to five minutes. Stop on successful pairing, cancellation or expiry when no other invitation remains.
+By default, the service uses the original bridge network and direct QR pairing. On a trusted Linux LAN with modern Docker Compose supporting `!reset`, set BIND_IP to the host's private IPv4 address and WEB_PORT to a free port from 1024 to 65535 (except 5353). Use both files for every Compose operation, including upgrades.
 
-Android can use discovery to find the HTTPS endpoint. Keep the setup code, administrator-issued QR invitation and certificate verification. Never advertise credentials, codes or destination details. Keep direct QR pairing available on networks that block multicast.
+```sh
+docker compose -f compose.yaml -f compose.discovery.yaml config --quiet
+docker compose -f compose.yaml -f compose.discovery.yaml up -d --build
+```
+
+This opt-in mode shares the host network namespace, removes Docker port mappings and binds HTTPS directly to BIND_IP and WEB_PORT. Only use it on a trusted host. Allow local mDNS on UDP 5353 and the chosen HTTPS port on your LAN. Never forward either to the internet. To disable discovery, recreate HomeCloud using only compose.yaml. Keep the same project, mounts and TLS identity.
+
+During first setup the service advertises **HomeCloud Setup**. After setup it advertises the server name only while at least one device invitation is open. Each invitation lasts up to five minutes. Pairing, cancellation or expiry of the last invitation withdraws the announcement. Cached entries may briefly remain. The DNS-SD service `_homecloud._tcp.local.` contains a display name, private address, HTTPS port, protocol version and setup or pairing state. No QR codes, credentials, destination details or certificate fingerprints are announced.
+
+On an unpaired phone, tap **Find HomeCloud server**. Check the displayed address against the NAS. For first setup, verify the certificate fingerprint in the server logs before entering the setup code in your browser. For an additional device, choose **Scan device QR**. If multicast is blocked or discovery is disabled, use **Scan QR Code** directly.
 
 Keep installation-specific settings, credentials, certificates, backup history and personal media outside Git. Shared examples should use placeholders so others can adapt HomeCloud to their own storage and devices.

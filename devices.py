@@ -24,7 +24,7 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def register_devices(app, config, load, save):
+def register_devices(app, config, load, save, discovery):
     # Pending codes deliberately expire on worker restart. Credentials persist.
     pending = {}
     lock = threading.Lock()
@@ -42,6 +42,12 @@ def register_devices(app, config, load, save):
         for key in list(pending):
             if pending[key]["until"] <= time.monotonic():
                 del pending[key]
+
+    def advertise(saved):
+        if pending:
+            discovery.update("pair", saved["name"], max(row["until"] for row in pending.values()))
+        else:
+            discovery.update()
 
     def fingerprint():
         pem = (config / "cert.pem").read_text("ascii")
@@ -65,6 +71,7 @@ def register_devices(app, config, load, save):
                 ids = list(dict.fromkeys(request.form.getlist("allowed")))
                 if action == "cancel":
                     pending.pop(owner, None)
+                    advertise(saved)
                 elif action == "revoke" and key in phones:
                     del phones[key]
                     write(phones)
@@ -80,6 +87,7 @@ def register_devices(app, config, load, save):
                         pending[owner] = dict(name=name, allowed=ids,
                                               code=secrets.token_urlsafe(32),
                                               until=time.monotonic() + 300)
+                        advertise(saved)
                     elif key in phones:
                         phones[key].update(name=name, allowed=ids)
                         write(phones)
@@ -93,7 +101,7 @@ def register_devices(app, config, load, save):
             return render_template("dashboard.html", device_page=True, saved=saved,
                                    csrf=owner, error=error, options=options, phones=phones,
                                    invite=invite, remaining=int(invite["until"]-time.monotonic()) if invite else 0,
-                                   preview=not request.is_secure), 400 if error else 200
+                                   discovery=discovery.status, preview=not request.is_secure), 400 if error else 200
 
     @app.get("/devices/qr")
     def qr():
@@ -135,7 +143,9 @@ def register_devices(app, config, load, save):
             if owner is None:
                 return {"error": "Invalid or expired pairing code"}, 403
             invite = pending.pop(owner)
-            live = {row["id"] for row in load()["destinations"]}
+            saved = load()
+            advertise(saved)
+            live = {row["id"] for row in saved["destinations"]}
             if not set(invite["allowed"]).issubset(live):
                 return {"error": "Destinations changed. Generate a new code."}, 409
             phones = registry()
