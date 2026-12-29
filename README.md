@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.2 Public Beta · [Android v0.2.2](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.6 Public Beta · [Android v0.2.6](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
 
 [Release notes and upgrades](RELEASE_NOTES.md) · [Security](SECURITY.md) · [Third-party software](THIRD_PARTY.md)
 
@@ -161,6 +161,8 @@ Update the server before Android. Send `"integrity":"sha256"` on the check reque
 The NAS checks existing file sizes and compares SHA-256 for equal sizes. Differing content uses a deterministic HomeCloud suffix with the first 16 digest characters, shortening the stem to fit when needed. The full digest decides whether the alternate can be reused. Occupied alternatives with different content or destination changes stop the batch. The server verifies uploaded bytes before atomic creation, rejects a mismatched upload with HTTP 422 and checks file identity and metadata again before confirmation. Retry an incomplete batch after resolving any conflicts. Legacy clients without the marker still skip by name. This feature applies only to files submitted by the client and does not audit old checkpoints.
 
 ## Read-only Android browser
+
+Starting in v0.2.6 the first page of an authorised file listing can include `capacity_bytes` and `available_bytes`. Both describe the filesystem hosting that destination. The folder total still counts only visible files directly inside it. Destinations on the same volume share free space. Do not add their capacities together. If the filesystem cannot report space, the server omits both fields and returns the file list as usual.
 
 **Review device permissions before updating.** Paired phones can browse all visible files directly inside their allowed destinations, including files from other devices. Separate private collections into separate destinations. Rebuild the container with `docker compose up -d --build homecloud` using the same configuration and storage mounts. No re-pairing is required.
 
