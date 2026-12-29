@@ -4,6 +4,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import stat
+import shutil
 
 from flask import Response, abort, request
 from PIL import Image, ImageOps
@@ -81,6 +82,20 @@ def register_browser(api, root, directory, safe_name):
             abort(400)
         rows = []
         with anchored(root, folder) as parent, os.scandir(parent) as entries:
+            # Measure the authorised destination's volume, not the container root.
+            # Storage statistics are optional so unavailable metrics never block browsing.
+            storage = {}
+            if offset == 0:
+                try:
+                    if isinstance(parent, int):
+                        fs = os.fstatvfs(parent)
+                        total, free = fs.f_blocks * fs.f_frsize, fs.f_bavail * fs.f_frsize
+                    else:
+                        total, _, free = shutil.disk_usage(parent)
+                    if 0 <= free <= total and total > 0:
+                        storage = dict(capacity_bytes=total, available_bytes=free)
+                except OSError:
+                    pass
             for item in entries:
                 if not visible(item.name):
                     continue
@@ -93,7 +108,7 @@ def register_browser(api, root, directory, safe_name):
                                      modified_ms=info.st_mtime_ns // 1000000, version=version(info)))
         rows.sort(key=lambda row: (-row["modified_ms"] if order == "date" else 0,
                                    row["name"].casefold(), row["name"]))
-        return {"total": len(rows), "bytes": sum(row["size"] for row in rows),
+        return {**storage, "total": len(rows), "bytes": sum(row["size"] for row in rows),
                 "files": rows[offset:offset + 100]}
 
     @api.get("/files/preview")

@@ -259,6 +259,36 @@ class BackupTests(unittest.TestCase):
         self.save()
         self.assertEqual(get().status_code, 403)
 
+    def test_mobile_folder_storage(self):
+        import os
+        mobile = self.media / "Mobile Files"
+        mobile.mkdir()
+        (mobile / "sample.txt").write_bytes(b"test")
+        settings = self.config / "settings.json"
+        data = json.loads(settings.read_text())
+        data["destinations"] = [dict(id="mobile", label="Mobile Files", path="Mobile Files")]
+        settings.write_text(json.dumps(data))
+        self.phones["one"]["allowed"] = ["mobile"]
+        self.save()
+        self.restart()
+
+        def listing(phone="one"):
+            return self.call("files", phone, "GET", query_string={"destination_id": "mobile"})
+
+        result = listing().json
+        self.assertGreater(result["capacity_bytes"], 0)
+        self.assertTrue(0 <= result["available_bytes"] <= result["capacity_bytes"])
+        denied = listing("two")
+        self.assertIn(denied.status_code, (403, 404))
+        self.assertNotIn(b"capacity_bytes", denied.data)
+        with patch("browse.os.fstatvfs" if os.name == "posix" else "browse.shutil.disk_usage",
+                   side_effect=OSError("statistics unavailable")):
+            fallback = listing().json
+        self.assertNotIn("capacity_bytes", fallback)
+        self.assertNotIn("available_bytes", fallback)
+        self.assertEqual(fallback["bytes"], 4)
+        self.assertEqual(fallback["files"], result["files"])
+
     def test_browser_pages(self):
         for i in range(103):
             (self.media / f"{i:03d}.txt").write_bytes(b"abc")
