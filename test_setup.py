@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -182,7 +183,12 @@ class SetupTest(unittest.TestCase):
         self.post("/storage", action="save", label=["Photos", "Music"],
                   path=["Existing", "."], destination_id=["", ""])
         a, b = [r["id"] for r in json.loads((self.config/"settings.json").read_text())["destinations"]]
-        self.assertEqual(self.client.get("/devices").data.count(b' checked'), 2)
+        page = self.client.get("/devices").data
+        selected = re.findall(rb'<input\b[^>]*\schecked\b[^>]*>', page)
+        self.assertEqual(len(selected), 2)
+        for key in (a, b):
+            self.assertTrue(any(f'name="allowed" value="{key}"'.encode() in tag for tag in selected))
+        self.assertEqual(page.count(b'name="subfolders"'), 2)
         self.assertIn(b"PNG", self.client.get("/devices/qr?test=1").data[:8])
         self.assertEqual(self.post("/devices", action="generate", name="Test", allowed="bad").status_code, 400)
 
