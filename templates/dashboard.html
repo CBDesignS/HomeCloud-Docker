@@ -41,7 +41,7 @@
       {% else %}
         <p>Choose where to save photos, videos and other files.</p>
       {% endfor %}
-      <a class="primary" href="/storage">{{ 'Manage destinations' if saved.destinations else 'Set up storage' }} →</a>
+      <a class="primary" href="/storage{{ '?guide=1' if not saved.destinations else '' }}">{{ 'Manage destinations' if saved.destinations else 'Set up storage' }} →</a>
     </section>
     <section>
       <h2>Activity Log</h2>
@@ -57,13 +57,23 @@
     </section>
   {% else %}
     <small>{{ saved.name }}</small>
-    <h1>Storage Settings</h1>
+    {% set guided = request.values.get('guide') == '1' %}
+    {% if guided %}
+      <small>Step 3 of 5</small>
+      <h1>Choose NAS folders</h1>
+      <p>Browse the folders mounted under /storage. Choose a folder for each backup area and give it a name your phone will recognise, such as Photos or Mobile Files.</p>
+      <p>Choose only the folders you plan to share. You can allow subfolders separately for each device. Missing a share? Mount it on the NAS host and map it into Docker first.</p>
+    {% else %}
+      <h1>Storage Settings</h1>
+      <a href="/storage?guide=1">Open setup guide</a>
+    {% endif %}
     <p>Storage root <code>/storage</code> · {{ (free|string + ' GiB free') if free != none else 'Unavailable' }}</p>
     <form action="/storage" method="post" id="settings">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="action" value="save">
       <h2>Backup destinations</h2>
       <p>Give each destination a name, such as Camera photos or Videos. Destinations can share a folder.</p>
+      {% if guided %}<input type="hidden" name="guide" value="1">{% endif %}
       {% macro entry(label='', path='', identifier='') %}
         <div class="entry">
           <label>Destination name<input name="label" maxlength="64" required placeholder="Camera photos" value="{{ label }}"></label>
@@ -73,11 +83,11 @@
           <button type="button" class="remove">Remove</button>
         </div>
       {% endmacro %}
-      <div id="rows">{% for row in saved.destinations %}{{ entry(row.label,row.path,row.id) }}{% endfor %}</div>
+      <div id="rows">{% for row in saved.destinations %}{{ entry(row.label,row.path,row.id) }}{% else %}{% if guided %}{{ entry() }}{% endif %}{% endfor %}</div>
       <template id="entry">{{ entry() }}</template>
       <button type="button" class="secondary" id="add">+ Add destination</button>
       <p>Removing a destination leaves the folder and its files untouched. A dot (.) means the storage root.</p>
-      <button>Save changes</button>
+      <button>{{ 'Save and continue to devices' if guided else 'Save changes' }}</button>
     </form>
     <dialog aria-labelledby="title">
       <h2 id="title">Choose a backup folder</h2>
@@ -88,6 +98,12 @@
         <p>Creates a folder here immediately, even if you cancel selection.</p>
         <div class="picker"><button type="button" class="secondary" id="back">Cancel</button><button>Create folder</button></div>
       </form>
+      <div id="accessPanel">
+        <p id="access" role="status"></p>
+        <button id="probe" type="button" disabled>Test upload support</button>
+        <small>Optional. Writes a tiny temporary file, tests hard links and removes both names.</small>
+        <p id="result" role="status"></p>
+      </div>
       <div id="children"></div>
       <p id="notice" role="status"></p>
       <div class="picker" id="actions"><button id="cancel">Cancel</button><button id="select">Select this folder</button></div>

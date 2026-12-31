@@ -280,3 +280,47 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.client.get("/setup/qr/"+self.window.link).status_code, 200)
         self.unlock()
         self.assertEqual(self.client.get("/setup/qr.png").status_code, 410)
+
+    def test_guided_setup(self):
+        self.login()
+        folder = self.root / "Mobile Files"
+        folder.mkdir()
+        self.assertIn(b"Choose NAS folders", self.client.get("/storage?guide=1").data)
+        self.assertIn(b"at least one", self.post("/storage", action="save", guide="1").data)
+        status = self.client.get("/folders", query_string={"path": folder.name}).json["access"]
+        self.assertTrue(status["writable"] and status["readable"])
+        self.assertTrue(self.post("/storage/check", path=folder.name).json["verified"])
+        self.assertEqual(list(folder.iterdir()), [])
+        result = self.post("/storage", action="save", guide="1", label=[folder.name, "Other"],
+                           path=[folder.name, "Existing"], destination_id=["", ""])
+        self.assertIn(b"Pair your phone", result.data)
+        self.assertNotRegex(result.data, rb'name="allowed"[^>]*checked')
+        saved = json.loads((self.config / "settings.json").read_text())
+        key = saved["destinations"][0]["id"]
+        self.post("/devices", action="generate", name="Fixture", allowed=key)
+        with patch("devices.qr_image", side_effect=lambda text: text), \
+             patch("devices.ssl.PEM_cert_to_DER_cert", return_value=b"test"):
+            (self.config / "cert.pem").write_text("demo")
+            code = json.loads(self.client.get("/devices/qr").data)["code"]
+        phone = self.client.post("/api/v1/pair", json={"code": code}).json
+
+        url = "/api/v1/destinations?access=1"
+        headers = {"Authorization": "Bearer " + phone["token"]}
+        data = self.client.get(url, headers=headers).json
+        self.assertEqual(data["destinations"], [dict(id=key, label=folder.name,
+                         access=dict(readable=True, writable=True, subfolders=False))])
+        folder.rename(self.root / "Moved")
+        info = self.client.get(url, headers=headers).json["destinations"][0]["access"]
+        self.assertFalse(info["readable"] or info["writable"])
+        self.assertFalse(folder.exists())
+
+    def test_guided_probe_denied(self):
+        self.assertEqual(self.post("/storage/check", path="").status_code, 403)
+        self.login()
+        folder = self.root / "Mobile Files"
+        folder.mkdir()
+        self.assertEqual(self.client.post("/storage/check", data={"path": folder.name}).status_code, 400)
+        self.assertEqual(self.post("/storage/check", path="../").status_code, 400)
+        with patch("browse.os.link", side_effect=OSError):
+            self.assertFalse(self.post("/storage/check", path=folder.name).json["verified"])
+        self.assertEqual(list(folder.iterdir()), [])

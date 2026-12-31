@@ -22,11 +22,32 @@ const up = document.querySelector('#up');
 const select = document.querySelector('#select');
 const list = document.querySelector('#children');
 const notice = document.querySelector('#notice');
+const probe = get('probe');
+probe.onclick = async () => {
+  const id = requestId;
+  probe.disabled = true;
+  get('result').textContent = 'Checking upload support…';
+  try {
+    const body = new URLSearchParams({path: current, csrf: get('settings').elements.csrf.value});
+    const response = await fetch('/storage/check', {method: 'POST', body});
+    const data = await response.json();
+    if (id !== requestId) return;
+    if (!response.ok || !data.verified) throw new Error();
+    get('result').textContent = 'Write, hard link and cleanup passed.';
+  } catch {
+    if (id === requestId) {
+      select.disabled = true;
+      get('result').textContent = 'Check failed. Check space, write permissions and hard link support, then reopen this folder.';
+    }
+  }
+};
 let current = '';
 let requestId = 0;
 
 async function openFolder(path) {
   const id = ++requestId;
+  probe.disabled = true;
+  get('access').textContent = get('result').textContent = '';
   get('new').disabled = true;
   select.disabled = true;
   up.disabled = true;
@@ -40,8 +61,11 @@ async function openFolder(path) {
     current = path;
     document.querySelector('#path').textContent = ['Storage root', ...path.split('/').filter(Boolean)].join(' / ');
     up.disabled = !path;
-    select.disabled = false;
-    get('new').disabled = false;
+    const a = data.access;
+    const space = a.free_bytes == null ? '' : ' · ' + (a.free_bytes / 1073741824).toFixed(1) + ' GiB free';
+    get('access').textContent = (!a.readable ? 'Cannot read folder' : a.writable ?
+      'Read and write permission detected' : 'Read only · check Docker user permissions') + space;
+    select.disabled = probe.disabled = get('new').disabled = !a.readable || !a.writable;
     notice.textContent = data.children.length ? '' : 'No subfolders here.';
     for (const name of data.children) {
       const button = document.createElement('button');
@@ -55,8 +79,10 @@ async function openFolder(path) {
     if (id !== requestId) return;
     if (path) {
       await openFolder('');
-      if (requestId === id + 1 && !select.disabled)
+      if (requestId === id + 1) {
+        select.disabled = true;
         notice.textContent = 'Could not open that folder. Showing the storage root.';
+      }
     } else {
       notice.textContent = 'Cannot read storage. Check permissions or refresh setup.';
     }
@@ -65,7 +91,7 @@ async function openFolder(path) {
 
 function creating(active) {
   create.hidden = !active;
-  for (const node of [list, get('actions'), up, get('new')]) node.hidden = active;
+  for (const node of [list, get('accessPanel'), get('actions'), up, get('new')]) node.hidden = active;
   notice.textContent = '';
   create.reset();
   if (active) create.elements.new.focus();
@@ -98,6 +124,8 @@ create.onsubmit = async event => {
 };
 up.onclick = () => openFolder(current.split('/').slice(0, -1).join('/'));
 select.onclick = () => {
+  const label = field.closest('.entry').querySelector('[name=label]');
+  if (!label.value.trim()) label.value = current.split('/').pop().slice(0, 64);
   field.value = current || '.';
   dialog.close();
 };

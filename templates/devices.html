@@ -11,7 +11,16 @@
 {% endmacro %}
 <div class="devices">
   <small>{{ saved.name }}</small>
-  <h1>Devices</h1>
+  {% set guided = request.values.get('guide') == '1' %}
+  {% if guided %}
+    <small>Step 4 of 5</small>
+    <h1>Pair your phone</h1>
+    <p>Name the phone, tick the NAS folders it may use and allow subfolders where needed. Generate a code and scan it in HomeCloud on the same network.</p>
+    <a href="/storage?guide=1">Back to NAS folders</a>
+  {% else %}<h1>Devices</h1>{% endif %}
+  {% if phones or guided %}
+    <p><strong>Step 5 of 5 · Check your phone</strong><br>After pairing, check folder access in HomeCloud and create a backup rule. If a folder is missing, check the device permissions below.</p>
+  {% endif %}
   <p>Pair each phone separately. Phones can share the same backup folders.</p>
   <p>LAN discovery · {{ discovery }}. {% if discovery == 'Disabled' %}Scan the QR directly.{% else %}While an invitation is open, nearby devices can see the server name and address. Pairing still requires the QR.{% endif %}</p>
   {% if invite %}
@@ -37,7 +46,7 @@
       <form method="post">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label>Device name<input name="name" required maxlength="64" placeholder="My phone"></label>
-        {{ permissions(options) }}
+        {{ permissions([] if guided else options) }}
         <button name="action" value="generate">Generate QR code</button>
       </form>
     </details>

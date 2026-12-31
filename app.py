@@ -1,3 +1,4 @@
+from browse import storage_access
 from backups import register_backups
 from bootstrap import SetupWindow
 from discovery import configured
@@ -19,7 +20,7 @@ def existing_folder(root, relative):
         if not safe_name(part):
             raise ValueError("Choose a relative folder inside storage.")
         target = target / part
-        if target.is_symlink() or not target.is_dir():
+        if target.is_symlink() or getattr(target, "is_junction", lambda: False)() or not target.is_dir():
             raise ValueError("Choose an existing folder. Links are not supported.")
     return target
 
@@ -79,7 +80,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         if request.method == "POST" and (
                 not session.get("csrf") or request.form.get("csrf") != session["csrf"]):
             abort(400)
-        if request.endpoint in ("folders", "storage") and not session.get("admin"):
+        if request.endpoint in ("folders", "storage", "check_storage") and not session.get("admin"):
             abort(403)
 
     @app.get("/setup/qr/<token>")
@@ -104,6 +105,15 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             abort(410)
         return qr_image(image[0])
 
+    @app.post("/storage/check")
+    def check_storage():
+        try:
+            target = existing_folder(root, request.form["path"])
+        except (OSError, ValueError):
+            return {"verified": False}, 400
+        result = storage_access(root, target, probe=True)
+        return {"verified": result.get("verified", False)}
+
     @app.route("/folders", methods=["GET", "POST"])
     def folders():
         try:
@@ -116,7 +126,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             children = sorted((p.name for p in current.iterdir()
                                if safe_name(p.name) and not p.is_symlink() and p.is_dir()),
                               key=str.casefold)
-            return {"children": children}
+            return {"children": children, "access": storage_access(root, current)}
         except ValueError as exc:
             return {"error": str(exc)}, 400
         except OSError:
@@ -166,6 +176,8 @@ def create_app(config_dir="/config", storage_dir="/storage"):
             rows.append({"label": label.strip(), "path": path, "id": identifier})
         record["destinations"] = rows
         try:
+            if not rows and request.form.get("guide"):
+                raise ValueError("Choose at least one NAS folder before pairing.")
             seen = set()
             for row in rows:
                 label, path = row["label"], row["path"]
@@ -184,7 +196,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         except OSError:
             return dashboard(record, True, "Cannot save changes. Check storage and settings permissions.")
         flash("Storage settings saved.")
-        return redirect("/", code=303)
+        return redirect("/devices?guide=1" if request.form.get("guide") else "/", code=303)
 
     @app.route("/", methods=["GET", "POST"])
     def home():
