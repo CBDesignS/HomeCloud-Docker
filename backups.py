@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from flask import Blueprint, abort, g, request
 from werkzeug.exceptions import HTTPException
-from browse import anchored, register_browser
+from browse import storage_access, anchored, register_browser
 from contextlib import ExitStack
 
 
@@ -64,6 +64,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         g.configured = load()["destinations"]
         g.options = {row["id"]: row for row in g.configured
                      if row["id"] in g.phone["allowed"]}
+        if request.endpoint == "backup.destinations" and request.args.get("access") == "1":
+            return
         if request.endpoint in ("backup.media_index", "backup.image_details", "backup.folders", "backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
             return
         g.activity = read()
@@ -77,8 +79,15 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
 
     @api.get("/destinations")
     def destinations():
-        return {"destinations": [{"id": key, "label": row["label"]}
-                                 for key, row in g.options.items()]}
+        items = []
+        for key, row in g.options.items():
+            item = {"id": key, "label": row["label"]}
+            if request.args.get("access") == "1":
+                info = storage_access(root, root / row["path"])
+                item["access"] = dict(readable=info["readable"], writable=info["writable"],
+                                      subfolders=key in g.phone.get("subfolders", []))
+            items.append(item)
+        return {"destinations": items}
 
     @api.get("/device")
     def device():

@@ -287,3 +287,41 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
         return Response(chunk, status=206, mimetype="application/octet-stream", headers={
             "Content-Range": f"bytes {start}-{stop - 1}/{size}", "Accept-Ranges": "bytes",
             "X-Content-Type-Options": "nosniff"})
+
+
+def storage_access(root, path, probe=False):
+    """Only an explicit administrator probe creates files."""
+    import tempfile
+    from werkzeug.exceptions import Conflict
+
+    result = dict(readable=False, writable=False, free_bytes=None)
+    try:
+        with anchored(root, path) as handle:
+            folder = Path("/proc/self/fd") / str(handle) if isinstance(handle, int) else handle
+            with os.scandir(handle) as entries:
+                next(entries, None)
+            result["readable"] = os.access(folder, os.R_OK | os.X_OK)
+            result["writable"] = os.access(folder, os.W_OK | os.X_OK)
+            try:
+                result["free_bytes"] = shutil.disk_usage(folder).free
+            except OSError:
+                pass
+            if probe and result["readable"] and result["writable"]:
+                stream = tempfile.NamedTemporaryFile(dir=folder, prefix=".hc-check-", delete=False)
+                source = Path(stream.name)
+                try:
+                    with stream:
+                        stream.write(b"HomeCloud")
+                    link = source.with_suffix(".link")
+                    os.link(source, link)
+                    try:
+                        if not source.samefile(link):
+                            raise OSError
+                        result["verified"] = True
+                    finally:
+                        link.unlink()
+                finally:
+                    source.unlink()
+    except (OSError, Conflict):
+        result["verified"] = False
+    return result

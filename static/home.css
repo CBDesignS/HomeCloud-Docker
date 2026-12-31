@@ -92,3 +92,9 @@ nav { flex-wrap:wrap; column-gap:clamp(12px,3vw,24px); row-gap:8px }
   #back,#cancel { flex:auto }
   dialog { padding:16px }
 }
+
+#accessPanel { background:#eef7f3; padding:12px 14px; border-radius:12px; margin:12px 0 }
+#accessPanel small { display:block; text-transform:none; letter-spacing:normal; font-weight:400; margin-top:6px }
+#accessPanel p { margin:0; font-size:14px; overflow-wrap:anywhere }
+#accessPanel #result:not(:empty) { margin-top:8px; font-weight:600 }
+#probe { margin:8px 0 0; min-height:40px }
