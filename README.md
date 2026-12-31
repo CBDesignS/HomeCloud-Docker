@@ -2,7 +2,22 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.15 Public Beta · [Android v0.2.15](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.16 Public Beta · [Android v0.2.16](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Safe NAS file management
+
+1. Update both HomeCloud apps to v0.2.16. In the NAS dashboard, open **Devices**, expand a phone and grant **Move to bin and restore** only for the NAS folder you want. Save permissions. Permanent deletion is a separate permission and requires bin access. Both default to off.
+2. On Android, refresh folders and storage. Open a NAS folder, choose **Select**, pick one disposable file and tap **Move NAS file to bin**. You can also use the preview. Check the path before confirming. The phone copy is unchanged. Deleting a phone file never removes the NAS copy.
+3. Open **Recycle bin** for that destination. **Restore** puts the file back in its original NAS folder. If another file has taken its place, resolve the conflict on the NAS first. HomeCloud never overwrites it.
+4. With permanent deletion enabled, choose **Delete forever** and type **DELETE**. This cannot be undone in HomeCloud.
+
+Permissions apply to all files in the authorised area, including other devices’ files. Subfolder grants and separately mapped folders still apply. Start with Mobile Files. The NAS activity log records the device and file operation.
+
+**Retention and storage.** Storage Settings defaults to 30 days. Choose 1–365 days for new removals. Opening the bin triggers cleanup of up to ten expired entries per visit. Without a visit, expired files can remain on disk. The bin occupies drive space until cleanup or permanent deletion. Checking a large video can take time.
+
+**Backup protection.** HomeCloud records a checksum and path. Matching verified backups skip that file, even after expiry or permanent deletion. Different content at the same path can still back up. While the file is in the bin, use Restore. After permanent deletion, a deliberate full verification and repair can put the phone original back. Older clients may stop a batch containing a protected file until upgraded.
+
+**Server storage.** The server keeps file data in a private `.homecloud-bin` beside the original and the index in `/config/recycle.sqlite3`. Preserve both when migrating or restoring. Include hidden folders in independent backups. Keep the original destination mapping until its bin is empty. The NAS filesystem must support hard links and a private directory owned by the container user. Do not edit these directories over Samba. Permanent deletion unlinks the data and retains the path and checksum for backup protection. It does not securely erase disks or external backups.
 
 ## Device and storage management
 
@@ -184,7 +199,7 @@ Update the server before Android. Send `"integrity":"sha256"` on the check reque
 
 The NAS checks existing file sizes and compares SHA-256 for equal sizes. Differing content uses a deterministic HomeCloud suffix with the first 16 digest characters, shortening the stem to fit when needed. The full digest decides whether the alternate can be reused. Occupied alternatives with different content or destination changes stop the batch. The server verifies uploaded bytes before atomic creation, rejects a mismatched upload with HTTP 422 and checks file identity and metadata again before confirmation. Retry an incomplete batch after resolving any conflicts. Legacy clients without the marker still skip by name. This feature applies only to files submitted by the client and does not audit old checkpoints.
 
-## Read-only Android browser
+## Android file browser
 
 Starting in v0.2.6 the first page of an authorised file listing can include `capacity_bytes` and `available_bytes`. Both describe the filesystem hosting that destination. The folder total still counts only visible files directly inside it. Destinations on the same volume share free space. Do not add their capacities together. If the filesystem cannot report space, the server omits both fields and returns the file list as usual.
 

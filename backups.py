@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from flask import Blueprint, abort, g, request
 from werkzeug.exceptions import HTTPException
+from recycle import register_bin
 from browse import storage_access, anchored, register_browser
 from contextlib import ExitStack
 
@@ -74,7 +75,9 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         if request.endpoint == "backup.status":
             return
         g.key, g.phone = authenticate()
-        g.configured = load()["destinations"]
+        settings = load()
+        g.configured = settings["destinations"]
+        g.retention = settings.get("retention", 30)
         g.options = {row["id"]: row for row in g.configured
                      if row["id"] in g.phone["allowed"]}
         if request.endpoint == "backup.destinations" and request.args.get("access") == "1":
@@ -103,6 +106,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 if detailed and (summary or info["free_bytes"] is not None):
                     item["storage"] = dict(free=info["free_bytes"], total=info.get("capacity_bytes"),
                                            low=info.get("low", False), uploads=summary)
+                if key in g.phone.get("manage", []):
+                    item["bin"] = dict(days=g.retention, purge=key in g.phone.get("purge", []))
                 item["access"] = dict(readable=info["readable"], writable=info["writable"],
                                       subfolders=key in g.phone.get("subfolders", []))
             items.append(item)
@@ -303,6 +308,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                     status = "alternate"
                 elif exists and identical(path, entry):
                     status = "verified"
+                elif excluded(alternate(name, digest) if exists else name, digest, repair=True):
+                    status = "blocked"
                 elif exists and (candidate or other.is_symlink() or other.exists()):
                     status = "blocked"
             results.append(status)
@@ -360,7 +367,12 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             if entry["target"] in targets:
                 abort(409, "Two files resolve to the same name.")
             targets.add(entry["target"])
-            entry["status"] = "exists" if exists else "upload"
+            if not exists and excluded(entry["target"], entry.get("sha256"), repairing):
+                if not mode or repairing or data.get("bin_aware") is not True:
+                    abort(409, "File protected by recycle bin.")
+                entry["status"] = "excluded"
+            else:
+                entry["status"] = "exists" if exists else "upload"
             entries[name] = entry
         batch = uuid4().hex
         pending[g.key] = dict(id=batch, rule=rule, cutoff=cutoff, destination=g.row["id"],
@@ -385,6 +397,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         entry = job["entries"].get(name)
         if not entry:
             abort(400, "File not in batch.")
+        if entry["status"] == "excluded" or excluded(entry["target"], entry.get("sha256"), job["repairing"]):
+            abort(409, "File protected by recycle bin.")
         target = resolve_file(job["folder"], entry["target"], create=True)
         if regular(target):
             if job["integrity"] and not identical(target, entry):
@@ -455,6 +469,10 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
     def complete():
         job = get_batch(body().get("batch_id"))
         for name, item in job["entries"].items():
+            if item["status"] == "excluded":
+                if not excluded(item["target"], item["sha256"]):
+                    abort(409)
+                continue
             path = resolve_file(job["folder"], item["target"])
             if (item["status"] == "upload" or not regular(path)
                     or (job["integrity"] and stamp(path) != item.get("verified"))):
@@ -472,5 +490,6 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             reply["integrity"] = job["integrity"]
         return reply
 
+    excluded = register_bin(api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
     register_browser(api, root, directory, safe_name, validate, permitted)
     app.register_blueprint(api)
