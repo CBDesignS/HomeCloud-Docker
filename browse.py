@@ -303,7 +303,10 @@ def storage_access(root, path, probe=False):
             result["readable"] = os.access(folder, os.R_OK | os.X_OK)
             result["writable"] = os.access(folder, os.W_OK | os.X_OK)
             try:
-                result["free_bytes"] = shutil.disk_usage(folder).free
+                usage = shutil.disk_usage(folder)
+                result["free_bytes"] = usage.free
+                result["capacity_bytes"] = usage.total
+                result["low"] = usage.total > 0 and usage.free * 10 <= usage.total
             except OSError:
                 pass
             if probe and result["readable"] and result["writable"]:
@@ -324,4 +327,38 @@ def storage_access(root, path, probe=False):
                     source.unlink()
     except (OSError, Conflict):
         result["verified"] = False
+    return result
+
+
+def measure_folder(root, start, boundaries):
+    """Count visible regular files without crossing another configured root."""
+    import time
+    from werkzeug.exceptions import Conflict
+
+    deadline = time.monotonic() + 3
+    pending = [start]
+    result = dict(files=0, size=0, partial=False)
+    remaining = 50000
+    while pending:
+        folder = pending.pop()
+        try:
+            with anchored(root, folder) as handle, os.scandir(handle) as entries:
+                for entry in entries:
+                    remaining -= 1
+                    if remaining < 0 or time.monotonic() >= deadline:
+                        result["partial"] = True
+                        return result
+                    if entry.name.startswith(".") or entry.is_symlink():
+                        continue
+                    child = folder / entry.name
+                    if child in boundaries or getattr(child, "is_junction", lambda: False)():
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(child)
+                    elif stat.S_ISREG(info.st_mode):
+                        result["files"] += 1
+                        result["size"] += info.st_size
+        except (OSError, Conflict):
+            result["partial"] = True
     return result

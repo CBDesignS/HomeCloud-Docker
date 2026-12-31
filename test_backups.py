@@ -298,3 +298,74 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(page(0)["files"]), 100)
         self.assertEqual(page(100)["files"][0]["name"], "100.txt")
         self.assertEqual(page(100)["bytes"], 309)
+
+    def mobile_usage_fixture(self):
+        mobile = self.media / "Mobile Files"
+        mobile.mkdir()
+        config = self.config / "settings.json"
+        saved = json.loads(config.read_text())
+        saved["destinations"][0].update(path=mobile.name, label=mobile.name)
+        saved["destinations"].append(dict(id="private", path="Mobile Files/Private", label="Separate"))
+        config.write_text(json.dumps(saved))
+        (mobile / "Private").mkdir()
+        with self.client.session_transaction() as session:
+            session.update(admin=True, csrf="fixture")
+        return mobile
+
+    def test_usage_attribution(self):
+        self.mobile_usage_fixture()
+        batch = self.check().json["batch_id"]
+        self.assertEqual(self.upload(batch).status_code, 201)
+        self.assertEqual(self.upload(batch).status_code, 200)
+        self.finish(batch)
+        path = "destinations?access=1&storage=1"
+        data = self.call(path, method="GET").json["destinations"]
+        self.assertEqual(len(data), 1)
+        usage = data[0]["storage"]["uploads"]
+        self.assertEqual((usage["size"], usage["files"]), (3, 1))
+        other = self.call(path, "two", method="GET").json["destinations"][0]
+        self.assertIsNone(other["storage"]["uploads"])
+        self.assertNotIn("uploads", self.call("device", method="GET").json)
+        self.assertIn(b"1 file ", self.client.get("/devices").data)
+
+    def test_usage_pause_and_resume(self):
+        self.mobile_usage_fixture()
+        path = "destinations?access=1&storage=1"
+        def change(action):
+            return self.client.post("/devices", data=dict(csrf="fixture", device="one", action=action))
+        self.assertEqual(change("pause").status_code, 303)
+        self.assertEqual(self.call(path, method="GET").status_code, 423)
+        self.assertEqual(self.call(path, "two", method="GET").status_code, 200)
+        self.assertEqual(change("resume").status_code, 303)
+        self.assertEqual(self.call(path, method="GET").status_code, 200)
+
+    def test_usage_measure(self):
+        from types import SimpleNamespace
+        mobile = self.mobile_usage_fixture()
+        (mobile / "Private" / "excluded").write_bytes(b"hidden")
+        (mobile / ".hidden").write_bytes(b"hidden")
+        (mobile / "Group").mkdir()
+        (mobile / "Group" / "test").write_bytes(b"1234")
+        (mobile / "sample").write_bytes(b"12")
+        self.assertEqual(self.client.post("/storage/measure", data=dict(folder="photos")).status_code, 400)
+        with patch("browse.shutil.disk_usage", return_value=SimpleNamespace(total=100, free=10)):
+            page = self.client.post("/storage/measure", data=dict(folder="photos", csrf="fixture"))
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b"2 files", page.data)
+            self.assertIn(b"6 Bytes", page.data)
+            self.assertIn(b"Low space", page.data)
+        with patch("time.monotonic", side_effect=[0, 5]):
+            from browse import measure_folder
+            self.assertTrue(measure_folder(self.media, mobile, set())["partial"])
+
+    def test_usage_inactivity(self):
+        self.mobile_usage_fixture()
+        stats = dict(contact="2000-01-01 00:00:00 UTC", rules={},
+                     uploads=dict(photos=dict(size=5, files=1)))
+        (self.config / "activity.json").write_text(json.dumps(dict(phones=dict(one=stats), history=[])))
+        page = self.client.get("/devices").data
+        self.assertIn(b"Inactive for", page)
+        self.assertIn(b"1 file ", page)
+        self.assertIn(b"No backup contact yet", page)
+        self.assertEqual(self.call("device", method="GET").status_code, 200)
+        self.assertIn(b"Active within 24 hours", self.client.get("/devices").data)

@@ -73,6 +73,9 @@ def register_devices(app, config, load, save, discovery):
                 if action == "cancel":
                     pending.pop(owner, None)
                     advertise(saved)
+                elif action in ("pause", "resume") and key in phones:
+                    phones[key]["paused"] = action == "pause"
+                    write(phones)
                 elif action == "revoke" and key in phones:
                     del phones[key]
                     write(phones)
@@ -162,6 +165,8 @@ def register_devices(app, config, load, save, discovery):
         hashed = digest(token)
         for key, phone in registry().items():
             if hmac.compare_digest(phone["token_hash"], hashed):
+                if phone.get("paused"):
+                    abort(423, "Device access paused by the NAS administrator.")
                 return key, phone
         abort(401)
 

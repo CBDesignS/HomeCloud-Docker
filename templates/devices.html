@@ -62,11 +62,26 @@
   </details>
   <section>
     <h2>Registered devices ({{ phones|length }})</h2>
+    <p>Activity reflects backup API contact. After seven days without contact a device appears inactive. This does not revoke access.</p>
     {% for key, phone in phones.items() %}
-      <details><summary>{{ phone.name }} · {{ key[:8] }}</summary>
-        {% set stats = activity.phones.get(key, {}) %}
+      {% set stats = activity.phones.get(key, {}) %}
+      {% set uploads = stats.get("uploads", {}) %}
+      <details><summary>{{ phone.name }} · {{ key[:8] }} · {{ "Paused" if phone.get("paused") else stats.get("contact")|contact_label }}</summary>
+        <p>NAS folders authorised · {{ phone.allowed|select("in", options)|list|length }}</p>
         <p>Last contact · {{ stats.get('contact','No contact yet') }}</p>
         <p>Last completed backup · {{ stats.get('last_backup','None yet') }}</p>
+        <h3>Uploads since v0.2.15</h3>
+        <p>{% set count = uploads.values()|sum(attribute="files") %}{{ count }} {{ 'file' if count == 1 else 'files' }} · {{ uploads.values()|sum(attribute="size")|filesizeformat(true) }} transferred. Totals include files later moved or deleted.</p>
+        {% for ident, usage in uploads.items() %}
+          <div class="item"><strong>{{ options.get(ident, "Removed folder") }}</strong><span>{{ usage.files }} {{ 'file' if usage.files == 1 else 'files' }} · {{ usage.size|filesizeformat(true) }}</span></div>
+        {% endfor %}
+        <p>Pause blocks new requests and keeps the pairing. Resume to allow access again.</p>
+        <form method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="device" value="{{ key }}">
+          {% if phone.get("paused") %}<button name="action" value="resume">Resume access</button>
+          {% else %}<button class="secondary" name="action" value="pause">Pause access</button>{% endif %}
+        </form>
         <form method="post">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="device" value="{{ key }}">
