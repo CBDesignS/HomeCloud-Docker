@@ -54,6 +54,12 @@ def anchored(root, path, create=False):
         os.close(fd)
 
 
+def version(info):
+    # Windows fstat and lstat can report different creation/change times after linking.
+    base = f"{info.st_mtime_ns:x}-{info.st_size:x}-{info.st_ino:x}"
+    return base + (f"-{info.st_ctime_ns:x}" if os.name == "posix" else "")
+
+
 def register_browser(api, root, directory, safe_name, validate, permitted):
     def selected():
         folder = directory(request.args.get("destination_id"))
@@ -96,8 +102,6 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
             finally:
                 os.close(fd)
 
-    def version(info):
-        return f"{info.st_mtime_ns:x}-{info.st_size:x}-{info.st_ino:x}"
 
     @api.get("/files")
     def list_files():

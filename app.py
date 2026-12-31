@@ -41,7 +41,7 @@ def destination(root, relative, new_folder):
 
 
 def safe_name(name):
-    return (name not in ("", ".", "..") and len(name) <= 255
+    return (name.casefold() != ".homecloud-bin" and name not in ("", ".", "..") and len(name) <= 255
             and name.isprintable() and not any(c in name for c in "/\\:"))
 
 
@@ -192,6 +192,11 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         try:
             if not rows and request.form.get("guide"):
                 raise ValueError("Choose at least one NAS folder before pairing.")
+            if "retention" in request.form:
+                days = request.form.get("retention", type=int)
+                if days is None or not 1 <= days <= 365:
+                    raise ValueError("Choose a bin retention of 1 to 365 days.")
+                record["retention"] = days
             seen = set()
             for row in rows:
                 label, path = row["label"], row["path"]

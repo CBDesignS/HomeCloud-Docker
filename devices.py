@@ -70,6 +70,8 @@ def register_devices(app, config, load, save, discovery):
                 name = request.form.get("name", "").strip()
                 ids = list(dict.fromkeys(request.form.getlist("allowed")))
                 nested = [item for item in ids if item in request.form.getlist("subfolders")]
+                manage = [key for key in ids if key in request.form.getlist("manage")]
+                purge = [key for key in manage if key in request.form.getlist("purge")]
                 if action == "cancel":
                     pending.pop(owner, None)
                     advertise(saved)
@@ -88,12 +90,12 @@ def register_devices(app, config, load, save, discovery):
                         if not saved.get("server_id"):
                             saved["server_id"] = str(uuid4())
                             save(saved)
-                        pending[owner] = dict(name=name, allowed=ids, subfolders=nested,
+                        pending[owner] = dict(name=name, allowed=ids, subfolders=nested, manage=manage, purge=purge,
                                               code=secrets.token_urlsafe(32),
                                               until=time.monotonic() + 300)
                         advertise(saved)
                     elif key in phones:
-                        phones[key].update(name=name, allowed=ids, subfolders=nested)
+                        phones[key].update(name=name, allowed=ids, subfolders=nested, manage=manage, purge=purge)
                         write(phones)
                     else:
                         abort(400)
@@ -154,7 +156,8 @@ def register_devices(app, config, load, save, discovery):
                 return {"error": "Destinations changed. Generate a new code."}, 409
             phones = registry()
             key, token = str(uuid4()), secrets.token_urlsafe(32)
-            phones[key] = dict(name=invite["name"], allowed=invite["allowed"], subfolders=invite["subfolders"], token_hash=digest(token))
+            phones[key] = dict(name=invite["name"], allowed=invite["allowed"], subfolders=invite["subfolders"],
+                               manage=invite["manage"], purge=invite["purge"], token_hash=digest(token))
             write(phones)
             return {"device_id": key, "token": token}, 201
 

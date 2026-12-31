@@ -115,6 +115,10 @@
       <template id="entry">{{ entry() }}</template>
       <button type="button" class="secondary" id="add">+ Add destination</button>
       <p>Removing a destination leaves the folder and its files untouched. A dot (.) means the storage root.</p>
+      <label>Recycle bin retention in days
+        <input name="retention" type="number" min="1" max="365" required value="{{ saved.get('retention', 30) }}">
+      </label>
+      <p>Applies to new removals. Expired items are permanently removed on the next bin visit. Grant access separately in Devices.</p>
       <button>{{ 'Save and continue to devices' if guided else 'Save changes' }}</button>
     </form>
     <dialog aria-labelledby="title">

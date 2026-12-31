@@ -369,3 +369,100 @@ class BackupTests(unittest.TestCase):
         self.assertIn(b"No backup contact yet", page)
         self.assertEqual(self.call("device", method="GET").status_code, 200)
         self.assertIn(b"Active within 24 hours", self.client.get("/devices").data)
+
+    def bin_fixture(self):
+        mobile = self.mobile_usage_fixture()
+        self.phones["one"].update(manage=["photos"], subfolders=["photos"])
+        self.save()
+        file = mobile / "a.jpg"
+        file.write_bytes(b"new")
+        rows = self.call("files?destination_id=photos", method="GET").json["files"]
+        self.move = dict(name="a.jpg", destination_id="photos", version=rows[0]["version"])
+        return file
+
+    def bin_action(self, key, action="restore", **extra):
+        return self.call("bin/action", json=dict(destination_id="photos", id=key, action=action, **extra))
+
+    def test_bin_guards(self):
+        file = self.bin_fixture()
+        self.assertEqual(self.call("bin/move", "two", json=self.move).status_code, 403)
+        self.assertEqual(self.call("bin/move", json={**self.move, "name": "../a.jpg"}).status_code, 400)
+        self.assertEqual(self.call("bin/move", json={**self.move, "name": "Private/a.jpg"}).status_code, 403)
+        self.assertEqual(self.call("bin/move", json={**self.move, "name": ".homecloud-bin/a"}).status_code, 400)
+        file.write_bytes(b"changed")
+        self.assertEqual(self.call("bin/move", json=self.move).status_code, 409)
+        self.assertEqual(file.read_bytes(), b"changed")
+
+    def test_bin_conflict(self):
+        file = self.bin_fixture()
+        key = self.call("bin/move", json=self.move).json["id"]
+        self.assertFalse(file.exists())
+        file.write_bytes(b"replacement")
+        self.assertEqual(self.bin_action(key).status_code, 409)
+        self.assertEqual(file.read_bytes(), b"replacement")
+        self.assertEqual(self.bin_action(key, "purge", confirm="DELETE").status_code, 403)
+        self.phones["one"]["manage"] = []
+        self.save()
+        self.assertEqual(self.bin_action(key).status_code, 403)
+        self.assertEqual(self.call("bin/list", json=dict(destination_id="photos")).status_code, 403)
+
+    def test_bin_purge_and_suppression(self):
+        file = self.bin_fixture()
+        self.phones["one"]["purge"] = ["photos"]
+        self.save()
+        key = self.call("bin/move", json=self.move).json["id"]
+        self.assertEqual(self.bin_action(key, "purge").status_code, 403)
+        self.assertEqual(self.bin_action(key, "purge", confirm="DELETE").status_code, 200)
+        self.assertEqual(list((file.parent / ".homecloud-bin").iterdir()), [])
+        self.restart()
+        payload = dict(destination_id="photos", rule_id="first", through_ms=2, bin_aware=True,
+                       integrity="sha256", files=[dict(name="a.jpg", size=3, sha256=hashlib.sha256(b"new").hexdigest())])
+        batch = self.call("files/check", json=payload).json
+        self.assertEqual(batch["files"]["a.jpg"], "excluded")
+        self.assertEqual(self.upload(batch["batch_id"]).status_code, 409)
+        self.assertEqual(self.finish(batch["batch_id"]).json["skipped"], 1)
+        self.assertFalse(file.exists())
+        payload["files"][0]["sha256"] = hashlib.sha256(b"abc").hexdigest()
+        self.assertEqual(self.call("files/check", json=payload).json["files"]["a.jpg"], "upload")
+        history = json.loads((self.config / "activity.json").read_text())["history"]
+        self.assertTrue(any(item["action"] == "Deleted permanently" and item["device"] == "one" for item in history))
+
+    def test_bin_expiry(self):
+        file = self.bin_fixture()
+        moved = self.call("bin/move", json=self.move).json
+        with patch("recycle.time.time", return_value=moved["expires"] + 1):
+            page = self.call("bin/list", json=dict(destination_id="photos")).json
+        self.assertEqual(page["total"], 0)
+        self.assertFalse(file.exists())
+        self.assertEqual(list((file.parent / ".homecloud-bin").iterdir()), [])
+
+    def test_bin_settings(self):
+        self.bin_fixture()
+        response = self.client.post("/devices", data=dict(device="two", name="Test",
+            action="edit", csrf="fixture", allowed="photos", manage="photos", purge="photos"), follow_redirects=True)
+        self.assertIn(b"Move to bin and restore", response.data)
+        settings = self.client.post("/storage", data=dict(action="save", csrf="fixture", retention="14",
+            label="Mobile Files", path="Mobile Files", destination_id="photos"))
+        self.assertEqual(settings.status_code, 303)
+        grant = self.call("destinations?access=1", "two", method="GET").json["destinations"][0]["bin"]
+        self.assertEqual(grant, dict(days=14, purge=True))
+
+    @unittest.skipUnless(__import__("os").name == "posix", "Linux container")
+    def test_bin_linux(self):
+        file = self.bin_fixture()
+        batch = self.verified().json["batch_id"]
+        key = self.call("bin/move", json=self.move).json["id"]
+        vault = file.parent / ".homecloud-bin"
+        self.assertEqual(vault.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.upload(batch).status_code, 409)
+        self.assertEqual(self.check().status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 409)
+        self.assertEqual(self.bin_action(key).status_code, 200)
+        self.assertEqual(file.read_bytes(), b"new")
+        self.assertFalse(list(vault.iterdir()))
+        vault.rmdir()
+        vault.symlink_to(file.parent / "Private", target_is_directory=True)
+        self.move["version"] = self.call("files?destination_id=photos", method="GET").json["files"][0]["version"]
+        self.assertEqual(self.call("bin/move", json=self.move).status_code, 409)
+        self.assertEqual(file.read_bytes(), b"new")
+        self.assertEqual(list((file.parent / "Private").iterdir()), [])
