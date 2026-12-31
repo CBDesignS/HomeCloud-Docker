@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.11 Public Beta · [Android v0.2.11](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.12 Public Beta · [Android v0.2.12](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
 
 [Release notes and upgrades](RELEASE_NOTES.md) · [Security](SECURITY.md) · [Third-party software](THIRD_PARTY.md)
 
@@ -184,12 +184,18 @@ The device endpoint reports `paths` and the destination IDs under `subfolders`. 
 
 **Review device permissions before updating.** Paired phones can browse all visible files directly inside their allowed destinations, including files from other devices. Separate private collections into separate destinations. Rebuild the container with `docker compose up -d --build homecloud` using the same configuration and storage mounts. No re-pairing is required.
 
-All four GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They reject links and check subfolder permission on every nested request. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409. A permitted phone can download original files from the authorised folders, including files saved by other devices.
+All browser GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They reject links and check subfolder permission on every nested request. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409. A permitted phone can download original files from the authorised folders, including files saved by other devices.
 
 - `/api/v1/files?destination_id=…&sort=date&offset=0` returns total count, bytes and at most 100 entries ordered newest first. Use `sort=name` for alphabetical order.
 - `/api/v1/files/preview` returns a JPEG thumbnail up to 320 pixels or a preview up to 2048 pixels with `size=large`. Unsupported images show metadata only.
 - `/api/v1/files/video` accepts a single HTTP byte range of up to 1 MiB. Playback depends on the Android decoder.
 - `/api/v1/files/original` returns the original bytes for any listed file. Send a single HTTP byte range of up to 4 MiB for each request. An empty file accepts a GET without a range. Permissions and version are checked per request. Downloads do not edit files or advance backup checkpoints.
+
+### Read-only media browsing in v0.2.12
+
+- `GET /api/v1/files/index` streams newline-delimited JSON for an authorised destination and optional relative folder. The last row gives file and subfolder totals. Discard incomplete listings or responses with an error row. Each traversal is limited to 25,000 files and 5,000 subfolders. The app applies search and timeline filters locally. Only visible files in authorised folders are included. Separately mapped destinations keep their own access boundaries.
+- `GET /api/v1/files/details` takes the same folder, name and version as a preview. It returns orientation-adjusted image dimensions, format and selected camera and exposure fields when available. It excludes GPS and serial numbers. Browsing never writes metadata to the originals.
+- The single worker keeps up to 512 small JPEG thumbnails or 8 MiB of JPEG data in memory, whichever limit comes first. Each request checks authorisation and file version before using a cached thumbnail. Large previews are generated on demand.
 
 ## Dashboard and photo browser
 

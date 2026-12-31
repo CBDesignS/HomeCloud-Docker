@@ -1,12 +1,14 @@
-"""One folder per page. All requests pass through the device API's HTTPS and token checks."""
+"""Read-only media browser. All requests pass through the device API's HTTPS and token checks."""
 from contextlib import contextmanager
 from io import BytesIO
+import json
 import os
+from collections import OrderedDict
 from pathlib import Path
 import stat
 import shutil
 
-from flask import Response, abort, request
+from flask import Response, abort, request, stream_with_context
 from PIL import Image, ImageOps
 
 
@@ -143,10 +145,101 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
         return {**storage, "total": len(rows), "bytes": sum(row["size"] for row in rows),
                 "files": rows[offset:offset + 100]}
 
+    @api.get("/files/index")
+    def media_index():
+        # One pass over directory metadata. Never decode images or read file contents here.
+        start = selected()
+        prefix = request.args.get("folder", "")
+
+        def lines():
+            pending = [(start, prefix)]
+            count = folders = 0
+            chunk = bytearray()
+            while pending:
+                folder, relative = pending.pop()
+                try:
+                    with anchored(root, folder) as parent, os.scandir(parent) as entries:
+                        for item in entries:
+                            if not visible(item.name) or not item.name.strip():
+                                continue
+                            info = item.stat(follow_symlinks=False) if isinstance(parent, int) else os.lstat(item.path)
+                            if stat.S_ISDIR(info.st_mode):
+                                child = folder / item.name
+                                path = f"{relative}/{item.name}" if relative else item.name
+                                if (permitted(child) and path.count("/") < 16 and len(path.encode()) <= 1024
+                                        and not getattr(item, "is_junction", lambda: False)()):
+                                    folders += 1
+                                    if folders > 5000:
+                                        yield b'{"error":"limit"}\n'
+                                        return
+                                    pending.append((child, path))
+                            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                                count += 1
+                                if count > 25000:
+                                    yield b'{"error":"limit"}\n'
+                                    return
+                                row = dict(folder=relative, name=item.name, size=info.st_size, kind=kind(item.name),
+                                           modified_ms=info.st_mtime_ns // 1000000, version=version(info))
+                                chunk.extend(json.dumps(row, separators=(",", ":")).encode() + b"\n")
+                                if len(chunk) >= 32768:
+                                    yield bytes(chunk)
+                                    chunk.clear()
+                except OSError:
+                    yield b'{"error":"unavailable"}\n'
+                    return
+            if chunk:
+                yield bytes(chunk)
+            yield (json.dumps(dict(total=count, folders=folders)) + "\n").encode()
+
+        return Response(stream_with_context(lines()), mimetype="application/x-ndjson",
+                        headers={"Cache-Control": "no-store"})
+
+    @api.get("/files/details")
+    def image_details():
+        with opened("image") as (stream, _):
+            try:
+                with Image.open(stream, formats=["JPEG", "PNG", "GIF", "WEBP", "BMP", "AVIF"]) as image:
+                    result = dict(width=image.width, height=image.height, format=image.format)
+                    # Allowlist display fields only. Never send GPS, serial numbers or raw EXIF.
+                    try:
+                        tags = image.getexif()
+                        extra = tags.get_ifd(34665) if 34665 in tags else {}
+                        if tags.get(274) in (5, 6, 7, 8):
+                            result.update(width=image.height, height=image.width)
+                        for key, tag in (("make", 271), ("model", 272), ("taken", 36867),
+                                         ("lens", 42036), ("iso", 34855), ("exposure", 33434),
+                                         ("aperture", 33437), ("focal", 37386)):
+                            value = extra.get(tag, tags.get(tag))
+                            if isinstance(value, str):
+                                value = value.strip()[:120]
+                                if value and value.isprintable():
+                                    result[key] = value
+                            elif value is not None and key in ("iso", "exposure", "aperture", "focal"):
+                                number = float(value)
+                                if 0 < number < 10000000:
+                                    result[key] = number
+                    except (OSError, ValueError, TypeError, SyntaxError, ArithmeticError):
+                        pass
+            except (OSError, ValueError, Image.DecompressionBombError):
+                abort(415)
+            if version(os.fstat(stream.fileno())) != request.args["version"]:
+                abort(409)
+            return result
+
+    # One worker, bounded in-memory JPEG cache. Always authorise and open before lookup.
+    thumbs = OrderedDict()
+    thumb_bytes = 0
+
     @api.get("/files/preview")
     def preview():
+        nonlocal thumb_bytes
         edge = 2048 if request.args.get("size") == "large" else 320
         with opened("image") as (stream, _):
+            info = os.fstat(stream.fileno())
+            key = (info.st_dev, info.st_ino, info.st_ctime_ns, version(info))
+            if edge == 320 and key in thumbs:
+                thumbs.move_to_end(key)
+                return Response(thumbs[key], mimetype="image/jpeg", headers={"X-Content-Type-Options": "nosniff"})
             try:
                 with Image.open(stream, formats=["JPEG", "PNG", "GIF", "WEBP", "BMP", "AVIF"]) as image:
                     if image.width * image.height > 55000000:
@@ -159,7 +252,15 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
                     frame.save(output, "JPEG", quality=88)
             except (OSError, ValueError, Image.DecompressionBombError):
                 abort(415, "No preview available.")
-        return Response(output.getvalue(), mimetype="image/jpeg", headers={"X-Content-Type-Options": "nosniff"})
+            if version(os.fstat(stream.fileno())) != request.args["version"]:
+                abort(409)
+            jpeg = output.getvalue()
+            if edge == 320:
+                thumbs[key] = jpeg
+                thumb_bytes += len(jpeg)
+                while thumb_bytes > 8 * 1024 * 1024 or len(thumbs) > 512:
+                    thumb_bytes -= len(thumbs.popitem(last=False)[1])
+        return Response(jpeg, mimetype="image/jpeg", headers={"X-Content-Type-Options": "nosniff"})
 
     @api.get("/files/video")
     def video():

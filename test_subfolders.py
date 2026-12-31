@@ -154,3 +154,67 @@ class Subfolders(unittest.TestCase):
         self.assertNotIn("Shortcut", self.picker("Music").json["children"])
         self.assertNotEqual(self.create("Music/Shortcut", "New").status_code, 201)
         self.assertFalse((target / "New").exists())
+
+    def media(self, route, **fields):
+        return self.client.get("/api/v1/files/" + route, query_string=dict(destination_id="mobile", **fields))
+
+    def test_media_index_visibility(self):
+        from unittest.mock import patch
+        (self.mobile / "Private/secret.jpg").write_bytes(b"private")
+        (self.mobile / "Music/.hidden").mkdir()
+        (self.mobile / "Music/.hidden/file").write_bytes(b"x")
+        (self.mobile / "Music/Album/file.jpg").write_bytes(b"data")
+        (self.mobile / "root.txt").write_bytes(b"root")
+        def rows():
+            response = self.media("index")
+            self.assertEqual(response.status_code, 200)
+            return [json.loads(line) for line in response.data.splitlines()]
+        self.assertEqual(rows()[-1], dict(total=1, folders=0))
+        self.assertEqual(self.media("index", folder="Music").status_code, 403)
+        self.permission(True)
+        with patch("browse.Image.open", side_effect=AssertionError("Index decoded an image")):
+            listing = rows()
+        self.assertEqual(listing[-1], dict(total=2, folders=2))
+        self.assertEqual({row["name"] for row in listing[:-1]}, {"file.jpg", "root.txt"})
+        self.assertEqual(self.media("index", folder="Private").status_code, 403)
+        self.assertEqual(self.media("index", folder="../").status_code, 400)
+
+    def test_media_details_and_thumbnail_permissions(self):
+        from PIL import Image
+        from unittest.mock import patch
+        self.permission(True)
+        path = self.mobile / "Music/portrait.jpg"
+        exif = Image.Exif()
+        exif[274] = 6
+        exif[271] = "Demo"
+        exif[42033] = "private serial"
+        Image.new("RGB", (480, 640), "red").save(path, exif=exif)
+        original = path.read_bytes()
+        row = self.listing("Music").json["files"][0]
+        args = dict(folder="Music", name=path.name, version=row["version"])
+        details = self.media("details", **args)
+        self.assertEqual(details.json, dict(width=640, height=480, format="JPEG", make="Demo"))
+        first = self.media("preview", **args)
+        self.assertEqual(first.status_code, 200)
+        with patch("browse.Image.open", side_effect=AssertionError("Cache miss")):
+            self.assertEqual(self.media("preview", **args).data, first.data)
+        self.assertEqual(path.read_bytes(), original)
+        self.permission(False)
+        for route in ("details", "preview"):
+            self.assertEqual(self.media(route, **args).status_code, 403)
+        self.permission(True)
+        Image.new("RGB", (320, 100), "blue").save(path)
+        for route in ("details", "preview"):
+            self.assertEqual(self.media(route, **args).status_code, 409)
+        args["version"] = self.listing("Music").json["files"][0]["version"]
+        self.assertNotEqual(self.media("preview", **args).data, first.data)
+
+    def test_media_large_directory(self):
+        self.permission(True)
+        for i in range(4100):
+            (self.mobile / "Music" / f"IMG-{i:05}.jpg").touch()
+        response = self.media("index", folder="Music")
+        lines = response.data.splitlines()
+        self.assertEqual(len(lines), 4101)
+        self.assertEqual(json.loads(lines[-1]), dict(total=4100, folders=1))
+        self.assertEqual(len({json.loads(line)["name"] for line in lines[:-1]}), 4100)
