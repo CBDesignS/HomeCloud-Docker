@@ -36,8 +36,33 @@
     </div>
     <section>
       <h2>Backup destinations</h2>
+      {% if saved.destinations %}
+        <p>Free space belongs to the drive. Folders can share a drive. Measure a folder for visible file sizes, excluding separate destinations.</p>
+      {% endif %}
       {% for row in saved.destinations %}
-        <div class="item"><strong>{{ row.label }}</strong><span>/storage{{ '/' + row.path if row.path != '.' else '' }}</span></div>
+        {% set volume = volumes[row.id] %}
+        <div class="volume" id="folder-{{ row.id }}">
+          <h3>{{ row.label }}</h3>
+          <code>/storage{{ '/' + row.path if row.path != '.' else '' }}</code>
+          {% if volume.free_bytes is not none and volume.capacity_bytes %}
+            <progress aria-label="Space used" value="{{ volume.capacity_bytes - volume.free_bytes }}" max="{{ volume.capacity_bytes }}"></progress>
+            <p>{{ volume.free_bytes|filesizeformat(true) }} free of {{ volume.capacity_bytes|filesizeformat(true) }}</p>
+            {% if volume.low %}<strong class="warning">Low space · 10% or less available</strong>{% endif %}
+          {% else %}<p>Drive capacity unavailable</p>{% endif %}
+          {% if not volume.readable %}<strong class="warning">Check mount and read permissions</strong>
+          {% elif not volume.writable %}<strong class="warning">Read only</strong>{% endif %}
+          {% set report = measurements.get(row.id) %}
+          {% if report %}
+            <p role="status"><b>{{ report.files }} {{ 'file' if report.files == 1 else 'files' }} · {{ report.size|filesizeformat(true) }}</b>
+            {% if report.partial %} · Partial count. A folder was unavailable or the scan reached its limit.{% endif %}</p>
+          {% endif %}
+          {% if volume.readable %}
+            <form action="/storage/measure#folder-{{ row.id }}" method="post">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="secondary" name="folder" value="{{ row.id }}">Measure folder</button>
+            </form>
+          {% endif %}
+        </div>
       {% else %}
         <p>Choose where to save photos, videos and other files.</p>
       {% endfor %}
@@ -72,6 +97,9 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="action" value="save">
       <h2>Backup destinations</h2>
+      {% if saved.destinations %}
+        <p>Free space belongs to the drive. Folders can share a drive. Measure a folder for visible file sizes, excluding separate destinations.</p>
+      {% endif %}
       <p>Give each destination a name, such as Camera photos or Videos. Destinations can share a folder.</p>
       {% if guided %}<input type="hidden" name="guide" value="1">{% endif %}
       {% macro entry(label='', path='', identifier='') %}

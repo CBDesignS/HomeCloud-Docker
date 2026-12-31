@@ -1,4 +1,4 @@
-from browse import storage_access
+from browse import measure_folder, storage_access
 from backups import register_backups
 from bootstrap import SetupWindow
 from discovery import configured
@@ -80,7 +80,7 @@ def create_app(config_dir="/config", storage_dir="/storage"):
         if request.method == "POST" and (
                 not session.get("csrf") or request.form.get("csrf") != session["csrf"]):
             abort(400)
-        if request.endpoint in ("folders", "storage", "check_storage") and not session.get("admin"):
+        if request.endpoint in ("folders", "storage", "check_storage", "measure") and not session.get("admin"):
             abort(403)
 
     @app.get("/setup/qr/<token>")
@@ -147,13 +147,27 @@ def create_app(config_dir="/config", storage_dir="/storage"):
                 row["id"] = str(uuid4())
             save(previous)
 
-    def dashboard(record, editing=False, error=None):
+    @app.post("/storage/measure")
+    def measure():
+        record = load()
+        paths = {row["id"]: root / row["path"] for row in record["destinations"]}
+        key = request.form.get("folder")
+        if key not in paths:
+            abort(404)
+        report = measure_folder(root, paths[key], set(paths.values()))
+        return dashboard(record, measurements={key: report})
+
+    def dashboard(record, editing=False, error=None, measurements=None):
         free = None
         try:
             free = round(shutil.disk_usage(root).free / 2**30, 1)
         except OSError:
             error = error or "Storage is unavailable. Check the mount and permissions."
+        volumes = {} if editing else {
+            row["id"]: storage_access(root, root / row["path"]) for row in record["destinations"]
+        }
         return render_template("dashboard.html", saved=record, editing=editing,
+                               volumes=volumes, measurements=measurements or {},
                                free=free, error=error, csrf=session["csrf"]), 400 if error else 200
 
     @app.route("/storage", methods=["GET", "POST"])

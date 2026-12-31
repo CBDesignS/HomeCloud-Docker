@@ -41,6 +41,19 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         del g.activity["history"][100:]
         persist()
 
+    @app.template_filter("contact_label")
+    def contact_label(contact):
+        if not contact:
+            return "No backup contact yet"
+        try:
+            last = datetime.strptime(contact, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return "Contact unknown"
+        days = max(0, (datetime.now(timezone.utc) - last).days)
+        if days >= 7:
+            return f"Inactive for {days} days"
+        return "Active within 24 hours" if not days else f"Last active {days}d ago"
+
     @app.context_processor
     def activity():
         return {"activity": read()} if request.endpoint in ("home", "devices") and state.exists() else {
@@ -80,10 +93,16 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
     @api.get("/destinations")
     def destinations():
         items = []
+        detailed = request.args.get("access") == "1" and request.args.get("storage") == "1"
+        uploads = read()["phones"].get(g.key, {}).get("uploads", {}) if detailed else {}
         for key, row in g.options.items():
             item = {"id": key, "label": row["label"]}
             if request.args.get("access") == "1":
                 info = storage_access(root, root / row["path"])
+                summary = uploads.get(key)
+                if detailed and (summary or info["free_bytes"] is not None):
+                    item["storage"] = dict(free=info["free_bytes"], total=info.get("capacity_bytes"),
+                                           low=info.get("low", False), uploads=summary)
                 item["access"] = dict(readable=info["readable"], writable=info["writable"],
                                       subfolders=key in g.phone.get("subfolders", []))
             items.append(item)
@@ -92,7 +111,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
     @api.get("/device")
     def device():
         return {"paths": True, "subfolders": [key for key in g.options if key in g.phone.get("subfolders", [])],
-                "device_id": g.key, "name": g.phone["name"], **g.stats}
+                "device_id": g.key, "name": g.phone["name"],
+                **{k: v for k, v in g.stats.items() if k != "uploads"}}
 
     def directory(identifier):
         if not isinstance(identifier, str) or identifier not in g.options:
@@ -421,6 +441,10 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                     abort(409, "File changed during publication.")
                 entry["verified"] = linked
             entry["status"] = "uploaded"
+            summary = g.stats.setdefault("uploads", {}).setdefault(
+                g.row["id"], dict(files=0, size=0, since=utc()))
+            summary["files"] += 1
+            summary["size"] += size
             event("Uploaded", entry["target"])
             return {"status": "uploaded"}, 201
         finally:

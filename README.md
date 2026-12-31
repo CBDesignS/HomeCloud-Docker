@@ -2,7 +2,17 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.14 Public Beta · [Android v0.2.14](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.15 Public Beta · [Android v0.2.15](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Device and storage management
+
+On the dashboard, check the free space for each destination. Folders on the same drive share that space. A warning appears at 10% free or less. Choose **Measure folder** for a read-only count of visible files and their logical sizes, including subfolders. The scan skips hidden entries, links to other paths and separately configured destinations. Hard-linked filenames count individually. Inaccessible paths or a limit of 50,000 entries or about three seconds give a partial result. An individual filesystem operation can take longer.
+
+Open **Devices** to review a phone’s last backup, contact, grants and uploads. Seven days without recorded backup API contact marks a device inactive. This does not indicate a live connection or change access. **Pause access** blocks new authenticated requests while keeping permissions, files and pairing. Requests already underway can finish. **Resume access** restores the same pairing. Revoking access requires pairing again.
+
+Android can request `GET /api/v1/destinations?access=1&storage=1` to see drive capacity, free bytes, low-space status and its own upload totals for authorised folders. No folder measurement runs during this request.
+
+Upload totals start with the first new upload recorded by Docker v0.2.15. They count successfully published files per pairing and destination, including files later moved or deleted. Older files cannot be attributed reliably to a phone. Skipped files add nothing to the totals.
 
 ## Guided setup
 
