@@ -2,7 +2,7 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.6 Public Beta · [Android v0.2.6](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.11 Public Beta · [Android v0.2.11](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
 
 [Release notes and upgrades](RELEASE_NOTES.md) · [Security](SECURITY.md) · [Third-party software](THIRD_PARTY.md)
 
@@ -164,9 +164,27 @@ The NAS checks existing file sizes and compares SHA-256 for equal sizes. Differi
 
 Starting in v0.2.6 the first page of an authorised file listing can include `capacity_bytes` and `available_bytes`. Both describe the filesystem hosting that destination. The folder total still counts only visible files directly inside it. Destinations on the same volume share free space. Do not add their capacities together. If the filesystem cannot report space, the server omits both fields and returns the file list as usual.
 
+### Use an existing Samba share
+
+The setup username and password are for HomeCloud administration. After initial setup, choose storage roots in **Storage Settings** and assign phone permissions under **Devices**. For a remote SMB share, configure its credentials and mount on the host before starting Docker. Local directories already shared through Samba need no additional SMB login.
+
+Expose the backing directory of the Samba share under the configured storage mount. If a share already lives under that mount, choose its directory in **Storage Settings → Add destination**. For a share elsewhere, the NAS administrator must mount that directory inside the container under /storage first. Grant the container user read, write and directory traversal permissions. Use a dedicated share or directory for each access boundary and avoid exposing a whole disk. HomeCloud requires hard-link support for publishing uploads.
+
+In **Devices**, authorise this phone for the destination and enable **Allow subfolders** for that destination. On Android, open **Backup rules → NAS folder → Browse**. Select the share, open or create a folder, then choose **Use this folder**. The phone uses the paired HTTPS connection. It does not discover arbitrary SMB hosts or receive Samba credentials.
+
+The folder picker uses authenticated `GET /api/v1/folders` with `destination_id`, relative `folder` and optional `offset`. It lists up to 100 child folders at a time. A root-only grant returns no children. `POST /api/v1/folders` accepts the same destination and existing parent plus a single `name` in JSON. It creates one directory immediately, rejects collisions and cannot change the administrator’s destination mappings. Creation requires the subfolder grant, including at the root.
+
+### Subfolder access
+
+Existing grants stay limited to files directly in the destination. Open **Devices**, edit a phone, select its allowed destination and tick **Allow subfolders** for that destination. Save to enable browsing, downloads and backup inside visible child folders. You can revoke this permission without pairing again. A separately configured child destination remains a boundary even when the phone can access both destinations. Open it by its own ID.
+
+On Android v0.2.11, turn on **Include subfolders** in the backup rule. Files below the chosen source retain their relative paths. Empty directories are not backed up. Paths support 16 levels, 1,024 UTF-8 bytes for the folder path and 255 bytes per component. Hidden entries, links and parent traversal are excluded. Use the Linux container with its normal proc filesystem for descriptor-based access.
+
+The device endpoint reports `paths` and the destination IDs under `subfolders`. For check, repair and verification, send `paths: true` with relative names and use the same relative name for upload. Nested backups require SHA-256. For browsing send `paths=1` and an optional URL-encoded `folder`. Page zero includes immediate child folder names. Use the same folder and the returned leaf name when requesting previews, videos or originals.
+
 **Review device permissions before updating.** Paired phones can browse all visible files directly inside their allowed destinations, including files from other devices. Separate private collections into separate destinations. Rebuild the container with `docker compose up -d --build homecloud` using the same configuration and storage mounts. No re-pairing is required.
 
-All four GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They do not follow links or descend into subdirectories. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409. A permitted phone can download original files from the entire destination, including files saved by other devices.
+All four GET endpoints require HTTPS, a device bearer token and a permitted `destination_id`. They reject links and check subfolder permission on every nested request. They exclude dotfiles and unsupported names. Media requests require the exact URL-encoded `name` and `version` returned by the listing. Refresh after a 409. A permitted phone can download original files from the authorised folders, including files saved by other devices.
 
 - `/api/v1/files?destination_id=…&sort=date&offset=0` returns total count, bytes and at most 100 entries ordered newest first. Use `sort=name` for alphabetical order.
 - `/api/v1/files/preview` returns a JPEG thumbnail up to 320 pixels or a preview up to 2048 pixels with `size=large`. Unsupported images show metadata only.

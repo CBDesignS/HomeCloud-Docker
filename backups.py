@@ -12,7 +12,8 @@ from uuid import uuid4
 
 from flask import Blueprint, abort, g, request
 from werkzeug.exceptions import HTTPException
-from browse import register_browser
+from browse import anchored, register_browser
+from contextlib import ExitStack
 
 
 def utc():
@@ -60,9 +61,10 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         if request.endpoint == "backup.status":
             return
         g.key, g.phone = authenticate()
-        g.options = {row["id"]: row for row in load()["destinations"]
+        g.configured = load()["destinations"]
+        g.options = {row["id"]: row for row in g.configured
                      if row["id"] in g.phone["allowed"]}
-        if request.endpoint in ("backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
+        if request.endpoint in ("backup.folders", "backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
             return
         g.activity = read()
         g.stats = g.activity["phones"].setdefault(g.key, {"rules": {}})
@@ -80,7 +82,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
 
     @api.get("/device")
     def device():
-        return {"device_id": g.key, "name": g.phone["name"], **g.stats}
+        return {"paths": True, "subfolders": [key for key in g.options if key in g.phone.get("subfolders", [])],
+                "device_id": g.key, "name": g.phone["name"], **g.stats}
 
     def directory(identifier):
         if not isinstance(identifier, str) or identifier not in g.options:
@@ -92,14 +95,117 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         except ValueError:
             abort(409, "Destination unavailable.")
 
+    def permitted(path):
+        base = root / g.row["path"]
+        if path != base and g.row["id"] not in g.phone.get("subfolders", []):
+            return False
+        for row in g.configured:
+            boundary = root / row["path"]
+            if base in boundary.parents and (boundary == path or boundary in path.parents):
+                return False
+        return True
+
+    def validate(name, nested):
+        if not isinstance(name, str):
+            abort(400)
+        parts = name.split("/")
+        if (len(parts) > (17 if nested else 1) or len(name.encode(errors="replace")) > 1280
+                or len(name.rpartition("/")[0].encode(errors="replace")) > 1024
+                or any(not safe_name(part) or part.startswith(".") or len(part.encode(errors="replace")) > 255
+                       for part in parts)):
+            abort(400, "Invalid relative path.")
+
+    @api.teardown_request
+    def close_handles(error):
+        if "handles" in g:
+            g.handles.close()
+
+    def resolve_file(folder, name, create=False):
+        parent = (folder / name).parent
+        if not permitted(parent):
+            abort(403)
+        if "handles" not in g:
+            g.handles = ExitStack()
+            g.parents = {}
+        if parent not in g.parents:
+            try:
+                handle = g.handles.enter_context(anchored(root, parent, create))
+            except FileNotFoundError:
+                if not create:
+                    return None
+                abort(409)
+            except OSError:
+                abort(409, "Folder unavailable or unsafe.")
+            # Keep the directory descriptor pinned until this request finishes on Linux.
+            g.parents[parent] = Path("/proc/self/fd") / str(handle) if isinstance(handle, int) else handle
+        return g.parents[parent] / name.split("/")[-1]
+
     def body():
         data = request.get_json()
         if not isinstance(data, dict):
             abort(400)
         return data
 
+    @api.route("/folders", methods=["GET", "POST"])
+    def folders():
+        request.max_content_length = 16 * 1024
+        creating = request.method == "POST"
+        data = body() if creating else request.args
+        base = directory(data.get("destination_id"))
+        relative = data.get("folder", "")
+        if not isinstance(relative, str):
+            abort(400)
+        if relative:
+            validate(relative + "/x", True)
+        parent = base / relative
+        if not permitted(parent):
+            abort(403)
+        granted = g.row["id"] in g.phone.get("subfolders", [])
+        if not granted:
+            if creating:
+                abort(403)
+            return dict(folder="", children=[], allowed=False, total=0)
+        try:
+            with anchored(root, parent) as handle:
+                if creating:
+                    name = data.get("name")
+                    validate(name, False)
+                    if name != name.strip() or name.endswith(".") or any(c in name for c in '<>"|?*'):
+                        abort(400)
+                    child = f"{relative}/{name}" if relative else name
+                    validate(child + "/x", True)
+                    if not permitted(base / child):
+                        abort(403)
+                    if isinstance(handle, int):
+                        os.mkdir(name, mode=0o750, dir_fd=handle)
+                    else:
+                        (handle / name).mkdir()
+                    return dict(folder=child), 201
+
+                offset = request.args.get("offset", 0, type=int)
+                if offset < 0:
+                    abort(400)
+                children = []
+                with os.scandir(handle) as entries:
+                    for item in entries:
+                        name = item.name
+                        path = f"{relative}/{name}" if relative else name
+                        if (not safe_name(name) or name.startswith(".") or not name.strip()
+                                or len(name.encode()) > 255 or len(path.encode()) > 1024
+                                or path.count("/") >= 16 or not permitted(parent / name)):
+                            continue
+                        if item.is_dir(follow_symlinks=False) and not getattr(item, "is_junction", lambda: False)():
+                            children.append(name)
+                children.sort(key=lambda name: (name.casefold(), name))
+                return dict(folder=relative, allowed=True, total=len(children),
+                            children=children[offset:offset + 100])
+        except (FileExistsError, FileNotFoundError, NotADirectoryError):
+            abort(409, "Name taken or parent unavailable.")
+
     def regular(path):
-        if path.is_symlink() or (path.exists() and not path.is_file()):
+        if path is None:
+            return False
+        if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink != 1)):
             abort(409, "Filename conflicts with a folder or link.")
         return path.is_file()
 
@@ -111,7 +217,11 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         before = stamp(path)
         if before[2] != entry["size"]:
             return False
-        with path.open("rb") as stream:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            current = os.fstat(stream.fileno())
+            if current.st_nlink != 1 or (current.st_dev, current.st_ino) != before[:2]:
+                abort(409)
             actual = hashlib.file_digest(stream, "sha256").hexdigest()
         if stamp(path) != before:
             abort(409, "File changed during verification.")
@@ -121,16 +231,17 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         return True
 
     def alternate(name, digest):
+        prefix, sep, name = name.rpartition("/")
         stem, ext = os.path.splitext(name)
         if len(ext.encode()) > 32:
             stem, ext = name, ""
         suffix = f" (HomeCloud {digest[:16]}){ext}"
-        return stem.encode()[:255 - len(suffix.encode())].decode(errors="ignore") + suffix
+        return prefix + sep + stem.encode()[:255 - len(suffix.encode())].decode(errors="ignore") + suffix
 
     @api.post("/files/verify")
     def verify():
         # Never create or replace a pending upload, checkpoint or activity record.
-        request.max_content_length = 512 * 1024
+        request.max_content_length = 3 * 1024 * 1024
         data = body()
         folder = directory(data.get("destination_id"))
         rows, mode = data.get("files"), data.get("mode")
@@ -141,11 +252,10 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             if not isinstance(row, dict):
                 abort(400)
             name, size = row.get("name"), row.get("size")
-            if (not isinstance(name, str) or not safe_name(name) or name.startswith(".")
-                    or len(name.encode("utf-8", errors="replace")) > 255
-                    or type(size) is not int or not 0 < size <= 64 * 1024**3):
+            validate(name, data.get("paths") is True)
+            if type(size) is not int or not 0 < size <= 64 * 1024**3:
                 abort(400)
-            path = folder / name
+            path = resolve_file(folder, name)
             exists = regular(path)
             status = "different" if exists else "missing"
             if mode == "size":
@@ -158,8 +268,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 entry = dict(size=size, sha256=digest)
                 # A matching suffix is a lookup hint only. Verify all 256 bits.
                 # Avoid reading two entire videos for a known conflict copy.
-                other = folder / alternate(name, digest)
-                candidate = not other.is_symlink() and other.is_file()
+                other = resolve_file(folder, alternate(name, digest))
+                candidate = other is not None and not other.is_symlink() and other.exists() and other.stat().st_nlink == 1 and other.is_file()
                 if candidate and identical(other, entry):
                     status = "alternate"
                 elif exists and identical(path, entry):
@@ -175,7 +285,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
 
     @api.post("/files/check")
     def check(repairing=False):
-        request.max_content_length = 512 * 1024
+        request.max_content_length = 3 * 1024 * 1024
         data = body()
         folder = directory(data.get("destination_id"))
         rule, cutoff, files = data.get("rule_id"), data.get("through_ms"), data.get("files")
@@ -197,23 +307,24 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             if not isinstance(item, dict):
                 abort(400)
             name, size, modified = item.get("name"), item.get("size"), item.get("modified_ms")
-            if (not isinstance(name, str) or not safe_name(name) or name.startswith(".")
-                    or len(name.encode("utf-8", errors="replace")) > 255 or name in entries):
+            validate(name, data.get("paths") is True and mode == "sha256")
+            if name in entries:
                 abort(400, "Invalid or repeated filename.")
             if type(size) is not int or not 0 < size <= 64 * 1024**3:
                 abort(400, "Invalid file size.")
             if modified is not None and (type(modified) is not int or not 0 <= modified <= 9223372036854):
                 abort(400, "Invalid modification time.")
             entry = dict(size=size, modified=modified, target=name)
-            exists = regular(folder / name)
+            path = resolve_file(folder, name)
+            exists = regular(path)
             if mode:
                 digest = item.get("sha256")
                 if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
                     abort(400, "Expected a SHA-256 digest.")
                 entry["sha256"] = digest
-                if exists and not identical(folder / name, entry):
+                if exists and not identical(path, entry):
                     entry["target"] = alternate(name, digest)
-                    other = folder / entry["target"]
+                    other = resolve_file(folder, entry["target"])
                     exists = regular(other)
                     if exists and not identical(other, entry):
                         abort(409, "Conflict copy name already occupied.")
@@ -245,7 +356,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         entry = job["entries"].get(name)
         if not entry:
             abort(400, "File not in batch.")
-        target = job["folder"] / entry["target"]
+        target = resolve_file(job["folder"], entry["target"], create=True)
         if regular(target):
             if job["integrity"] and not identical(target, entry):
                 abort(409, "Destination changed. Check again.")
@@ -258,11 +369,11 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         if request.content_length != size:
             abort(400, "Content-Length must match the declared size.")
         request.max_content_length = size
-        if shutil.disk_usage(job["folder"]).free < size:
+        if shutil.disk_usage(target.parent).free < size:
             return {"error": "Insufficient free space."}, 507
         stage = None
         try:
-            with tempfile.NamedTemporaryFile(dir=job["folder"], prefix=".homecloud-",
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".homecloud-",
                                              suffix=".part", delete=False) as output:
                 stage = output.name
                 checksum = hashlib.sha256() if job["integrity"] else None
@@ -311,7 +422,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
     def complete():
         job = get_batch(body().get("batch_id"))
         for name, item in job["entries"].items():
-            path = job["folder"] / item["target"]
+            path = resolve_file(job["folder"], item["target"])
             if (item["status"] == "upload" or not regular(path)
                     or (job["integrity"] and stamp(path) != item.get("verified"))):
                 abort(409, "Some files are unconfirmed. Retry before completing.")
@@ -328,5 +439,5 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             reply["integrity"] = job["integrity"]
         return reply
 
-    register_browser(api, root, directory, safe_name)
+    register_browser(api, root, directory, safe_name, validate, permitted)
     app.register_blueprint(api)

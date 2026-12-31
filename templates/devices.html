@@ -1,10 +1,12 @@
-{% macro permissions(selected) %}
+{% macro permissions(selected, nested=[]) %}
 <fieldset>
   <legend>Allowed destinations</legend>
   <label><input type="checkbox" class="all"> Select all</label>
   {% for key, label in options.items() %}
     <label><input type="checkbox" name="allowed" value="{{ key }}" {% if key in selected %}checked{% endif %}> {{ label }}</label>
+    <label><input type="checkbox" name="subfolders" value="{{ key }}" {% if key in nested %}checked{% endif %}> Allow subfolders of {{ label }}</label>
   {% endfor %}
+  <p>Subfolders allow browsing, downloads and backups below a checked destination. Separately configured destinations keep their own permissions.</p>
 </fieldset>
 {% endmacro %}
 <div class="devices">
@@ -25,6 +27,7 @@
           <button class="secondary" name="action" value="cancel">Cancel</button>
           <input type="hidden" name="name" value="{{ invite.name }}">
           {% for key in invite.allowed %}<input type="hidden" name="allowed" value="{{ key }}">{% endfor %}
+          {% for key in invite.subfolders %}<input type="hidden" name="subfolders" value="{{ key }}">{% endfor %}
           <button name="action" value="generate">Regenerate QR</button>
         </div>
       </form>
@@ -59,7 +62,7 @@
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="device" value="{{ key }}">
           <label>Device name<input name="name" required maxlength="64" value="{{ phone.name }}"></label>
-          {{ permissions(phone.allowed) }}
+          {{ permissions(phone.allowed, phone.get("subfolders", [])) }}
           <div class="tools">
             <button name="action" value="edit">Save permissions</button>
             <button class="remove" name="action" value="revoke" formnovalidate>Revoke access</button>
