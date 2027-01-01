@@ -2,7 +2,23 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.17 Public Beta · [Android v0.2.17](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.18 Public Beta · [Android v0.2.18](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Gallery and media management
+
+Open a NAS folder on the phone. Scroll the row of gallery controls sideways on smaller screens.
+
+- **Tiles** cycles through small, medium and large thumbnails in grid view. The phone remembers the size. Thumbnails use a memory-only cache sized to the device.
+- **Timeline** groups photos and videos by modification month, day or year in the phone’s time zone. Tap again to cycle the grouping. Choose **Search & sort → Include subfolders** for permitted child folders. Separately mapped folders keep their own permissions.
+- Tap the **star** on a photo or video to add it to favourites on this phone. **Favourites** filters the current view. Renaming, moving or replacing a file can break the match.
+- **Slideshow** advances through loaded photos every five seconds, skips videos and pauses when the app leaves the foreground. Load more photos first if needed.
+- **Details** shows available camera, capture, exposure and resolution information. Tap **Show coordinates** to request embedded location information. Missing or filtered metadata cannot be reconstructed.
+- **Exact copies** compares photos and videos within the current filters. Only same-size candidates are read on the NAS. Groups require matching SHA-256 checksums. No files are selected or removed automatically. Large videos can take time. Stopping the scan prevents further comparisons after the current request. The existing **Possible copies** filter uses filenames and sizes only.
+- In a single folder, tap **Select**, choose 2–25 files and review their paths before moving them to the recycle bin. A failed request stops the batch. Refresh the bin to check the outcome. In recursive or exact-copy results, review individual files in preview. Your NAS administrator must grant bin access. No new permissions are enabled by upgrading.
+
+Use Android and Docker v0.2.18 together for all features. The gallery does not upload media to outside services.
+
+The authenticated `GET /api/v1/files/digest` endpoint accepts the same destination, folder, name and version as preview. It checks permissions and the file version before returning a SHA-256 digest for a photo or video. Large reads can delay other requests on the single worker. The photo details endpoint returns decimal latitude and longitude only with `location=1` and a valid GPS pair. No serial numbers or raw EXIF are returned.
 
 ## Recycle bin management and storage recovery
 
@@ -245,7 +261,7 @@ All browser GET endpoints require HTTPS, a device bearer token and a permitted `
 ### Read-only media browsing in v0.2.12
 
 - `GET /api/v1/files/index` streams newline-delimited JSON for an authorised destination and optional relative folder. The last row gives file and subfolder totals. Discard incomplete listings or responses with an error row. Each traversal is limited to 25,000 files and 5,000 subfolders. The app applies search and timeline filters locally. Only visible files in authorised folders are included. Separately mapped destinations keep their own access boundaries.
-- `GET /api/v1/files/details` takes the same folder, name and version as a preview. It returns orientation-adjusted image dimensions, format and selected camera and exposure fields when available. It excludes GPS and serial numbers. Browsing never writes metadata to the originals.
+- `GET /api/v1/files/details` takes the same folder, name and version as a preview. It returns orientation-adjusted image dimensions, format and selected camera and exposure fields when available. It omits GPS by default and always excludes device serial numbers. Browsing never writes metadata to the originals.
 - The single worker keeps up to 512 small JPEG thumbnails or 8 MiB of JPEG data in memory, whichever limit comes first. Each request checks authorisation and file version before using a cached thumbnail. Large previews are generated on demand.
 
 ## Dashboard and photo browser
@@ -256,7 +272,7 @@ HomeCloud can only browse storage made available to the container. Folder change
 
 ## Scope and future development
 
-HomeCloud uses authenticated HTTPS on the local network. Remote access and advanced photo management are future features.
+HomeCloud uses authenticated HTTPS on the local network. Remote access is a future feature.
 
 ### Optional LAN discovery on Linux
 
