@@ -13,7 +13,7 @@ from uuid import uuid4
 from flask import Blueprint, abort, g, request
 from werkzeug.exceptions import HTTPException
 from recycle import register_bin
-from browse import storage_access, anchored, register_browser
+from browse import DigestCache, storage_access, anchored, register_browser
 from contextlib import ExitStack
 
 
@@ -247,7 +247,9 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         info = path.stat(follow_symlinks=False)
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
-    def identical(path, entry):
+    digests = DigestCache()
+
+    def identical(path, entry, verification=False, incremental=False):
         before = stamp(path)
         if before[2] != entry["size"]:
             return False
@@ -256,7 +258,12 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             current = os.fstat(stream.fileno())
             if current.st_nlink != 1 or (current.st_dev, current.st_ino) != before[:2]:
                 abort(409)
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if verification:
+                actual, hit = digests.read(stream, reuse=incremental)
+                if hit:
+                    g.hash_hits += 1
+            else:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
         if stamp(path) != before:
             abort(409, "File changed during verification.")
         if actual != entry["sha256"]:
@@ -281,6 +288,8 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         rows, mode = data.get("files"), data.get("mode")
         if mode not in ("size", "sha256") or not isinstance(rows, list) or not 1 <= len(rows) <= 500:
             abort(400)
+        incremental = mode == "sha256" and data.get("incremental") is True
+        g.hash_hits = 0
         results = []
         for row in rows:
             if not isinstance(row, dict):
@@ -304,16 +313,19 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                 # Avoid reading two entire videos for a known conflict copy.
                 other = resolve_file(folder, alternate(name, digest))
                 candidate = other is not None and not other.is_symlink() and other.exists() and other.stat().st_nlink == 1 and other.is_file()
-                if candidate and identical(other, entry):
+                if candidate and identical(other, entry, True, incremental):
                     status = "alternate"
-                elif exists and identical(path, entry):
+                elif exists and identical(path, entry, True, incremental):
                     status = "verified"
                 elif excluded(alternate(name, digest) if exists else name, digest, repair=True):
                     status = "blocked"
                 elif exists and (candidate or other.is_symlink() or other.exists()):
                     status = "blocked"
             results.append(status)
-        return {"mode": mode, "results": results}
+        reply = {"mode": mode, "results": results}
+        if incremental:
+            reply["cached"] = g.hash_hits
+        return reply
 
     @api.post("/files/repair")
     def repair():
@@ -491,5 +503,5 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
         return reply
 
     excluded = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
-    register_browser(api, root, directory, safe_name, validate, permitted)
+    register_browser(api, root, directory, safe_name, validate, permitted, digests)
     app.register_blueprint(api)
