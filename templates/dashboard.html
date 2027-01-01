@@ -51,6 +51,10 @@
           {% else %}<p>Drive capacity unavailable</p>{% endif %}
           {% if not volume.readable %}<strong class="warning">Check mount and read permissions</strong>
           {% elif not volume.writable %}<strong class="warning">Read only</strong>{% endif %}
+          {% set bin_total = bin_totals.get(row.path) %}
+          {% if bin_total %}
+            <p>Recycle bin · {{ bin_total[0] }} entries · {{ bin_total[1]|filesizeformat(true) }} of file data</p>
+          {% endif %}
           {% set report = measurements.get(row.id) %}
           {% if report %}
             <p role="status"><b>{{ report.files }} {{ 'file' if report.files == 1 else 'files' }} · {{ report.size|filesizeformat(true) }}</b>
@@ -118,7 +122,7 @@
       <label>Recycle bin retention in days
         <input name="retention" type="number" min="1" max="365" required value="{{ saved.get('retention', 30) }}">
       </label>
-      <p>Applies to new removals. Expired items are permanently removed on the next bin visit. Grant access separately in Devices.</p>
+      <p>Applies to new removals. Hourly cleanup permanently removes expired files in batches of up to 50. Grant access separately in Devices.</p>
       <button>{{ 'Save and continue to devices' if guided else 'Save changes' }}</button>
     </form>
     <dialog aria-labelledby="title">

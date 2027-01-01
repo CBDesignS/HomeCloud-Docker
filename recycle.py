@@ -1,6 +1,8 @@
 """Single-worker recycle bin. Metadata lives in config, file data stays on its drive."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
+from functools import wraps
+import threading
 import os
 from pathlib import Path
 import sqlite3
@@ -13,8 +15,17 @@ from werkzeug.exceptions import HTTPException
 from browse import anchored, version
 
 
-def register_bin(api, root, config, directory, validate, permitted, resolve_file, regular, event, body):
+def register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body):
     location = config / "recycle.sqlite3"
+
+    lock = threading.RLock()
+
+    def serialized(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            with lock:
+                return fn(*args, **kwargs)
+        return wrapped
 
     def db():
         if "recycle" not in g:
@@ -25,7 +36,18 @@ def register_bin(api, root, config, directory, validate, permitted, resolve_file
                 id TEXT PRIMARY KEY, base TEXT, name TEXT, digest TEXT, size INTEGER,
                 created INTEGER, expires INTEGER, gone INTEGER DEFAULT 0)""")
             conn.execute("CREATE INDEX IF NOT EXISTS excluded ON bin(base,name,digest)")
+            conn.execute("""CREATE TABLE IF NOT EXISTS bin_history(
+                seq INTEGER PRIMARY KEY, base TEXT, name TEXT, size INTEGER,
+                actor TEXT, action TEXT, happened INTEGER)""")
         return g.recycle
+
+    def audit(name, size, action, scheduled=False):
+        actor = "Scheduled cleanup" if scheduled else g.phone["name"]
+        db().execute("INSERT INTO bin_history(base,name,size,actor,action,happened) VALUES(?,?,?,?,?,?)",
+                     (g.row["path"], name, size, actor, action, int(time.time())))
+        db().execute("DELETE FROM bin_history WHERE seq <= (SELECT max(seq)-2000 FROM bin_history)")
+        if not scheduled:
+            event(action, name)
 
     @api.teardown_request
     def close(error):
@@ -90,6 +112,7 @@ def register_bin(api, root, config, directory, validate, permitted, resolve_file
         return before, digest
 
     @api.post("/bin/move")
+    @serialized
     def move_to_bin():
         data = body()
         folder = grant(data.get("destination_id"))
@@ -125,7 +148,7 @@ def register_bin(api, root, config, directory, validate, permitted, resolve_file
                     target.unlink()
                     db().execute("DELETE FROM bin WHERE id=?", (ident,))
                 raise
-        event("Moved to recycle bin", name)
+        audit(name, info.st_size, "Moved to recycle bin")
         return dict(id=ident, expires=expires)
 
     def remove(row, folder, action):
@@ -142,13 +165,15 @@ def register_bin(api, root, config, directory, validate, permitted, resolve_file
                     abort(409, "Restore would replace a file.")
                 stored.unlink()
                 db().execute("DELETE FROM bin WHERE id=?", (row["id"],))
-                event("Restored from recycle bin", name)
+                audit(name, row["size"], "Restored from recycle bin")
             else:
                 stored.unlink()
                 db().execute("UPDATE bin SET gone=1 WHERE id=?", (row["id"],))
-                event("Deleted permanently" if action == "purge" else "Retention expired", name)
+                audit(name, row["size"], "Deleted permanently" if action == "purge" else "Retention expired",
+                      scheduled=action == "expire")
 
     @api.post("/bin/action")
+    @serialized
     def bin_action():
         data = body()
         folder = grant(data.get("destination_id"))
@@ -165,28 +190,144 @@ def register_bin(api, root, config, directory, validate, permitted, resolve_file
         remove(row, folder, action)
         return dict(ok=True)
 
+    def visible(folder, gone=0):
+        rows = db().execute("SELECT * FROM bin WHERE base=? AND gone=? ORDER BY created DESC,id",
+                            (g.row["path"], gone))
+        return [row for row in rows if permitted((folder / row["name"]).parent)]
+
+    def snapshot(rows):
+        return hashlib.sha256("".join(row["id"] for row in rows).encode()).hexdigest()
+
+    @api.post("/bin/manage")
+    @serialized
+    def manage():
+        data = body()
+        folder = grant(data.get("destination_id"))
+        action = data.get("action")
+        if action == "allow":
+            if data.get("confirm") != "ALLOW" or not isinstance(data.get("id"), str):
+                abort(400)
+            row = db().execute("SELECT * FROM bin WHERE base=? AND id=? AND gone=1",
+                               (g.row["path"], data["id"])).fetchone()
+            if not row or not permitted((folder / row["name"]).parent):
+                abort(409)
+            db().execute("DELETE FROM bin WHERE base=? AND name=? AND digest=? AND gone=1",
+                         (row["base"], row["name"], row["digest"]))
+            audit(row["name"], row["size"], "Backup allowed again")
+            return dict(ok=True)
+        if action not in ("restore", "empty"):
+            abort(400)
+        rows = visible(folder)
+        if action == "empty":
+            if g.row["id"] not in g.phone.get("purge", []) or data.get("confirm") != "EMPTY":
+                abort(403)
+            if not rows or snapshot(rows) != data.get("snapshot"):
+                abort(409)
+        else:
+            ids = data.get("ids")
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= 25
+                    or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids)):
+                abort(400)
+            rows = [row for row in rows if row["id"] in ids]
+            if len(rows) != len(ids):
+                abort(409)
+        failed = []
+        completed = 0
+        # Bound request duration on large bins. More items require a fresh preview.
+        deadline = time.monotonic() + 90
+        for row in rows:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                remove(row, folder, "restore" if action == "restore" else "purge")
+                completed += 1
+            except (OSError, HTTPException):
+                failed.append(row["id"])
+        return dict(completed=completed, remaining=len(rows)-completed, failed=len(failed))
+
     @api.post("/bin/list")
+    @serialized
     def list_bin():
         data = body()
         folder = grant(data.get("destination_id"))
         offset = data.get("offset", 0)
         if type(offset) is not int or offset < 0:
             abort(400)
-        items = []
-        expired = 0
-        rows = db().execute("SELECT * FROM bin WHERE base=? AND gone=0 ORDER BY created DESC,id",
-                            (g.row["path"],)).fetchall()
-        for row in rows:
-            if not permitted((folder / row["name"]).parent):
-                continue
-            if row["expires"] <= time.time() and expired < 10:
-                expired += 1
-                try:
-                    remove(row, folder, "expire")
-                    continue
-                except (OSError, HTTPException):
-                    pass
-            items.append({key: row[key] for key in ("id", "name", "size", "created", "expires")})
-        return dict(items=items[offset:offset + 25], total=len(items))
+        view = data.get("view", "bin")
+        if view == "history":
+            entries = db().execute("SELECT * FROM bin_history WHERE base=? ORDER BY seq DESC", (g.row["path"],))
+            items = [dict(id=str(r["seq"]), name=r["name"], size=r["size"], actor=r["actor"],
+                          action=r["action"], created=r["happened"]) for r in entries
+                     if permitted((folder / r["name"]).parent)]
+        elif view in ("bin", "exclusions"):
+            items = []
+            expired = 0
+            for row in visible(folder, int(view == "exclusions")):
+                if "view" not in data and row["expires"] <= time.time() and expired < 10:
+                    expired += 1
+                    try:
+                        remove(row, folder, "expire")
+                        continue
+                    except (OSError, HTTPException):
+                        pass
+                items.append({key: row[key] for key in ("id", "name", "size", "created", "expires")})
+        else:
+            abort(400)
+        return dict(items=items[offset:offset + 25], total=len(items), management=True,
+                    bytes=sum(r["size"] for r in items), snapshot=snapshot(items))
 
+    def sweep():
+        if not location.exists():
+            return 0
+        with app.app_context():
+            try:
+                g.configured = load()["destinations"]
+                g.phone = {"subfolders": [row["id"] for row in g.configured]}
+                cleaned = 0
+                # Only configured roots are eligible. No directory tree scan.
+                rows = db().execute("SELECT * FROM bin WHERE gone=0 AND expires<=? ORDER BY expires",
+                                    (int(time.time()),)).fetchall()
+                for row in rows:
+                    if cleaned >= 50:
+                        break
+                    with lock:
+                        g.configured = load()["destinations"]
+                        match = next((r for r in g.configured if r["path"] == row["base"]), None)
+                        if not match or not db().execute("SELECT 1 FROM bin WHERE id=? AND gone=0",
+                                                        (row["id"],)).fetchone():
+                            continue
+                        g.row = match
+                        try:
+                            validate(row["name"], True)
+                            remove(row, root / row["base"], "expire")
+                            cleaned += 1
+                        except (OSError, HTTPException):
+                            app.logger.warning("Expired bin entry could not be removed")
+                return cleaned
+            finally:
+                close(None)
+
+    @app.context_processor
+    def bin_totals():
+        from flask import session
+        if (not session.get("admin") or request.endpoint not in ("home", "measure")
+                or not location.exists()):
+            return {"bin_totals": {}}
+        try:
+            with closing(sqlite3.connect(location)) as conn:
+                rows = conn.execute("SELECT base,count(*),sum(size) FROM bin WHERE gone=0 GROUP BY base")
+                return {"bin_totals": {path: (count, size) for path, count, size in rows}}
+        except sqlite3.Error:
+            return {"bin_totals": {}}
+
+    app.extensions["recycle_sweep"] = sweep
+    if os.getenv("HC_BIN_SCHEDULE") == "1":
+        def hourly():
+            while True:
+                time.sleep(3600)
+                try:
+                    sweep()
+                except Exception:
+                    app.logger.exception("Recycle bin cleanup deferred")
+        threading.Thread(target=hourly, name="bin-expiry", daemon=True).start()
     return excluded

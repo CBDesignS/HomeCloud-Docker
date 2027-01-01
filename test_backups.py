@@ -466,3 +466,88 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.call("bin/move", json=self.move).status_code, 409)
         self.assertEqual(file.read_bytes(), b"new")
         self.assertEqual(list((file.parent / "Private").iterdir()), [])
+
+    def recovery_fixture(self):
+        file = self.bin_fixture()
+        ident = self.call("bin/move", json=self.move).json["id"]
+        return file, ident
+
+    def recovery_list(self, view="bin"):
+        return self.call("bin/list", json=dict(destination_id="photos", view=view)).json
+
+    def manage_bin(self, action, **data):
+        return self.call("bin/manage", json=dict(destination_id="photos", action=action, **data))
+
+    def test_recovery_empty_and_allow(self):
+        file, ident = self.recovery_fixture()
+        summary = self.recovery_list()
+        self.assertEqual(summary["bytes"], 3)
+        self.assertIn(b"1 entries", self.client.get("/").data)
+        preview = summary["snapshot"]
+        self.assertEqual(self.manage_bin("empty", snapshot=preview, confirm="EMPTY").status_code, 403)
+        self.phones["one"]["purge"] = ["photos"]
+        self.save()
+        self.assertEqual(self.manage_bin("empty", snapshot=preview).status_code, 403)
+        self.assertEqual(self.manage_bin("empty", snapshot="stale", confirm="EMPTY").status_code, 409)
+        self.assertEqual(self.manage_bin("allow", id=ident, confirm="ALLOW").status_code, 409)
+        result = self.manage_bin("empty", snapshot=preview, confirm="EMPTY").json
+        self.assertEqual(result, dict(completed=1, failed=0, remaining=0))
+        self.assertFalse(file.exists())
+        self.assertEqual(self.recovery_list("exclusions")["items"][0]["id"], ident)
+        self.assertEqual(self.manage_bin("allow", id=ident, confirm="ALLOW").status_code, 200)
+        self.assertEqual(self.recovery_list("exclusions")["total"], 0)
+        self.assertEqual(self.verified().json["files"]["a.jpg"], "upload")
+
+    def test_recovery_mixed_restore(self):
+        file, first = self.recovery_fixture()
+        file.write_bytes(b"other")
+        row = self.call("files?destination_id=photos", method="GET").json["files"][0]
+        second = self.call("bin/move", json={**self.move, "version": row["version"]}).json["id"]
+        self.assertEqual(self.manage_bin("restore", ids=[first, "bad"]).status_code, 409)
+        result = self.manage_bin("restore", ids=[first, second]).json
+        self.assertEqual(result, dict(completed=1, failed=1, remaining=1))
+        self.assertEqual(self.recovery_list()["total"], 1)
+        self.assertIn(file.read_bytes(), [b"new", b"other"])
+
+    def test_recovery_scheduled(self):
+        file, ident = self.recovery_fixture()
+        sweep = self.client.application.extensions["recycle_sweep"]
+        self.assertEqual(sweep(), 0)
+        expiry = self.recovery_list()["items"][0]["expires"]
+        with patch("recycle.time.time", return_value=expiry + 1):
+            self.assertEqual(sweep(), 1)
+            self.assertEqual(sweep(), 0)
+        self.assertEqual(self.recovery_list("history")["items"][0]["actor"], "Scheduled cleanup")
+        self.assertEqual(self.recovery_list("exclusions")["total"], 1)
+        self.assertFalse(file.exists())
+
+    def test_recovery_changed_data(self):
+        file, ident = self.recovery_fixture()
+        stored = file.parent / ".homecloud-bin" / ident
+        stored.write_bytes(b"altered")
+        expiry = self.recovery_list()["items"][0]["expires"]
+        with patch("recycle.time.time", return_value=expiry + 1):
+            self.assertEqual(self.client.application.extensions["recycle_sweep"](), 0)
+        self.assertEqual(stored.read_bytes(), b"altered")
+
+    def test_recovery_changed_scope(self):
+        file, first = self.recovery_fixture()
+        child = file.parent / "Subfolder"
+        child.mkdir()
+        (child / "extra.txt").write_bytes(b"extra")
+        listing = self.call("files?destination_id=photos&folder=Subfolder", method="GET").json
+        version = listing["files"][0]["version"]
+        second = self.call("bin/move", json=dict(destination_id="photos", name="Subfolder/extra.txt",
+                                                version=version)).json["id"]
+        original = self.recovery_list()
+        self.assertEqual(original["total"], 2)
+        self.phones["one"].update(subfolders=[], purge=["photos"])
+        self.save()
+        limited = self.recovery_list()
+        self.assertEqual(limited["total"], 1)
+        self.assertEqual(limited["bytes"], 3)
+        self.assertEqual(self.recovery_list("history")["total"], 1)
+        self.assertEqual(self.manage_bin("restore", ids=[first, second]).status_code, 409)
+        self.assertEqual(self.manage_bin("empty", snapshot=original["snapshot"], confirm="EMPTY").status_code, 409)
+        self.assertEqual(self.manage_bin("empty", snapshot=limited["snapshot"], confirm="EMPTY").json["completed"], 1)
+        self.assertEqual((child / ".homecloud-bin" / second).read_bytes(), b"extra")

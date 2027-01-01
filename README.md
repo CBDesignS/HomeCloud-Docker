@@ -2,7 +2,19 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.16 Public Beta · [Android v0.2.16](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.17 Public Beta · [Android v0.2.17](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Recycle bin management and storage recovery
+
+**Existing installations:** after the Docker upgrade, expired items can be permanently removed without anyone opening the bin. Review and restore anything you need before updating. Existing expiry dates stay in effect. The service checks hourly while running and removes up to 50 eligible files each time. A failed check leaves the file for a later attempt. The first scheduled pass is one hour after startup. Older clients may still trigger cleanup when opening the bin.
+
+- On Android, open a NAS folder and its **Recycle bin**. The Files tab shows the accessible count and total file sizes. The NAS dashboard shows totals by destination. These are logical file sizes. Actual free space depends on the filesystem, snapshots and other storage activity.
+- Select up to 25 files on one page and choose **Restore selected**. Confirm the paths. A name conflict leaves that entry in the bin while other files can restore. Selection stays on the current page.
+- **Empty bin** requires the separate permanent deletion grant. Review the destination, count and size, then type **EMPTY**. This affects all accessible pages and permitted subfolders of that destination. Refresh if the contents changed. A large operation may stop after a batch. Check what remains before trying again. Phone copies stay intact.
+- **History** shows permitted activity recorded since v0.2.17. The NAS retains the latest 2,000 bin events across destinations. Earlier activity is not reconstructed.
+- **Exclusions** shows permanently removed items that automatic backups skip. **Allow backup again** clears the matching path and content exclusion across devices. It does not restore a file or reset a rule’s checkpoint. Use full verification and a deliberate repair if the original is still on the phone. Items still in the bin must be restored from Files.
+
+Update Docker and Android together for the full set of controls. Existing grants remain in place. Start with disposable Mobile Files data.
 
 ## Safe NAS file management
 
@@ -13,7 +25,7 @@ HomeCloud is a one-way photo and video backup service for Android phones and a D
 
 Permissions apply to all files in the authorised area, including other devices’ files. Subfolder grants and separately mapped folders still apply. Start with Mobile Files. The NAS activity log records the device and file operation.
 
-**Retention and storage.** Storage Settings defaults to 30 days. Choose 1–365 days for new removals. Opening the bin triggers cleanup of up to ten expired entries per visit. Without a visit, expired files can remain on disk. The bin occupies drive space until cleanup or permanent deletion. Checking a large video can take time.
+**Retention and storage.** Storage Settings defaults to 30 days. Choose 1–365 days for new removals. The running server checks hourly for expired entries. The bin occupies drive space until cleanup or permanent deletion. Checking a large video can take time.
 
 **Backup protection.** HomeCloud records a checksum and path. Matching verified backups skip that file, even after expiry or permanent deletion. Different content at the same path can still back up. While the file is in the bin, use Restore. After permanent deletion, a deliberate full verification and repair can put the phone original back. Older clients may stop a batch containing a protected file until upgraded.
 

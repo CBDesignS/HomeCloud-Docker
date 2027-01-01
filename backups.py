@@ -490,6 +490,6 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             reply["integrity"] = job["integrity"]
         return reply
 
-    excluded = register_bin(api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
+    excluded = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
     register_browser(api, root, directory, safe_name, validate, permitted)
     app.register_blueprint(api)
