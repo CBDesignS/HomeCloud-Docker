@@ -2,7 +2,22 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.18 Public Beta · [Android v0.2.18](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.19 Public Beta · [Android v0.2.19](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Backup intelligence and performance
+
+Open **Backup rules → Verify files** for the rule you want to check.
+
+- **Incremental verification** lists the phone files again and asks the NAS about each file. Both sides can reuse SHA-256 hashes for up to 24 hours. The first run can take as long as a full check. On a repeat run, look for the phone and NAS reuse counts. A missing or inaccessible file still needs attention.
+- **Full verification** reads both copies again, even with a warm cache. Use this for an independent integrity check, after an unexpected change or before relying on the last copy. Changes that preserve all compared metadata can escape an incremental check. Backups, repairs and restore comparisons still use fresh checksums.
+- **Queue background check** schedules one incremental verification. Charging is required by default and can be switched off. Wi-Fi, a reachable paired NAS and a battery above Android’s low threshold are required. Android controls start time and may defer or interrupt work. This job does not upload or repair anything.
+- **Pause background check** cancels queued work and keeps recent hashes. Resume rechecks folder listings and uses eligible hashes again. The foreground pause button still pauses between batches while the app stays open. For an interrupted foreground run, choose incremental verification to reuse completed work.
+- Each rule shows its last completed full or incremental result, matched bytes and issues. These totals cover eligible phone files, not total NAS disk usage. Review missing files and the recycle bin before repairing. Once there is a recorded check, the app flags verification older than 30 days and automatic rules without a successful backup check for seven days.
+- Longer uploads show estimated time remaining for the current file. Transfer summaries include average throughput when a transfer lasts at least one second. Speeds include checking and waiting time.
+
+Exact-copy searches can reuse recent NAS hashes. Changing a file or restarting the server can make the next comparison slower. Older Docker versions ignore the incremental request and still calculate fresh NAS hashes.
+
+**Server API.** For SHA-256 checks, send `incremental: true` to `POST /api/v1/files/verify` to permit reuse and receive a `cached` count. Omit the flag for strict verification. The digest endpoint indicates a cache hit through its `cached` boolean. A worker keeps at most 25,000 entries in memory, keyed by device, inode, file size and nanosecond modification and change times. Hits still require authorisation, safe file opening, a single link and file version checks. Neither the media folder nor the server configuration gets a checksum database.
 
 ## Gallery and media management
 

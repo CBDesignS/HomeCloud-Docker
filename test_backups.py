@@ -587,3 +587,68 @@ class BackupTests(unittest.TestCase):
         thumb = self.call("files/preview", method="GET", query_string=query)
         self.assertFalse(Image.open(io.BytesIO(thumb.data)).getexif())
         self.assertEqual(image.read_bytes(), original)
+
+    def test_incremental_verify_cache(self):
+        mobile = self.mobile_usage_fixture()
+        sample = mobile / "Clip.mp4"
+        original = b"A" * (16 * 1024 * 1024)
+        sample.write_bytes(original)
+        row = dict(name=sample.name, size=len(original), sha256=hashlib.sha256(original).hexdigest())
+        def verify(fast):
+            return self.call("files/verify", json=dict(destination_id="photos", files=[row],
+                                                       mode="sha256", incremental=fast)).json
+        self.assertEqual(verify(True)["cached"], 0)
+        with patch("browse.hashlib.file_digest", side_effect=AssertionError("Unneeded read")):
+            self.assertEqual(verify(True), dict(results=["verified"], cached=1, mode="sha256"))
+        with patch("browse.hashlib.file_digest", wraps=hashlib.file_digest) as digest:
+            self.assertEqual(verify(False)["results"], ["verified"])
+            self.assertEqual(digest.call_count, 1)
+        sample.write_bytes(b"x")
+        self.assertEqual(verify(True)["results"], ["different"])
+        sample.unlink()
+        self.assertEqual(verify(True)["results"], ["missing"])
+
+    def test_incremental_shared_digest(self):
+        mobile = self.mobile_usage_fixture()
+        file = mobile / "Snap.jpg"
+        file.write_bytes(b"sample")
+        def get_digest():
+            row = self.call("files?destination_id=photos", method="GET").json["files"][0]
+            return self.call("files/digest", method="GET", query_string=dict(
+                destination_id="photos", name=file.name, version=row["version"])).json
+        first = get_digest()
+        self.assertFalse(first["cached"])
+        self.assertTrue(get_digest()["cached"])
+        row = dict(name=file.name, size=6, sha256=first["sha256"])
+        result = self.call("files/verify", json=dict(destination_id="photos", mode="sha256",
+                                                      files=[row], incremental=True)).json
+        self.assertEqual(result["cached"], 1)
+        with patch("backups.hashlib.file_digest", wraps=hashlib.file_digest) as strict:
+            self.assertEqual(self.verified(b"sample", file.name).json["files"][file.name], "exists")
+            self.assertEqual(strict.call_count, 1)
+        file.write_bytes(b"edited")
+        import os
+        os.utime(file, (1700000000, 1700000000))
+        changed = get_digest()
+        self.assertNotEqual(changed["sha256"], first["sha256"])
+        self.assertFalse(changed["cached"])
+        self.phones["one"]["allowed"] = []
+        self.save()
+        self.assertEqual(self.call("files/digest?destination_id=photos", method="GET").status_code, 403)
+
+    def test_incremental_eviction(self):
+        from browse import DigestCache
+        mobile = self.mobile_usage_fixture()
+        cache = DigestCache(limit=1, lifetime=60)
+        def read(name):
+            path = mobile / name
+            if not path.exists():
+                path.write_bytes(b"sample")
+            with path.open("rb") as stream:
+                return cache.read(stream, True)[1]
+        self.assertFalse(read("a"))
+        self.assertFalse(read("b"))
+        self.assertFalse(read("a"))
+        self.assertTrue(read("a"))
+        with patch("browse.time.monotonic", return_value=10**12):
+            self.assertFalse(read("a"))

@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import hashlib
 import math
+import time
 import os
 from collections import OrderedDict
 from pathlib import Path
@@ -84,7 +85,38 @@ def version(info):
     return base + (f"-{info.st_ctime_ns:x}" if os.name == "posix" else "")
 
 
-def register_browser(api, root, directory, safe_name, validate, permitted):
+class DigestCache:
+    """Per-worker, bounded metadata hints. Never used for writes or repairs."""
+    def __init__(self, limit=25000, lifetime=86400):
+        self.entries = OrderedDict()
+        self.limit = limit
+        self.lifetime = lifetime
+
+    @staticmethod
+    def key(info):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    def read(self, stream, reuse):
+        before = os.fstat(stream.fileno())
+        key = self.key(before)
+        now = time.monotonic()
+        saved = self.entries.get(key) if reuse and before.st_ino else None
+        hit = saved is not None and 0 <= now - saved[0] < self.lifetime
+        digest = saved[1] if hit else hashlib.file_digest(stream, "sha256").hexdigest()
+        after = os.fstat(stream.fileno())
+        if self.key(after) != key or after.st_nlink != 1:
+            abort(409, "File changed while checking.")
+        if before.st_ino:
+            if not hit:
+                self.entries[key] = (now, digest)
+            self.entries.move_to_end(key)
+            if len(self.entries) > self.limit:
+                self.entries.popitem(last=False)
+        return digest, hit
+
+
+def register_browser(api, root, directory, safe_name, validate, permitted, digests=None):
+    digests = digests or DigestCache()
     def selected():
         folder = directory(request.args.get("destination_id"))
         relative = request.args.get("folder", "")
@@ -227,10 +259,10 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
         with opened(None) as (stream, _):
             if kind(request.args["name"]) not in ("image", "video"):
                 abort(400)
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            digest, hit = digests.read(stream, reuse=True)
             if version(os.fstat(stream.fileno())) != request.args["version"]:
                 abort(409)
-            return dict(version=request.args["version"], sha256=digest)
+            return dict(version=request.args["version"], sha256=digest, cached=hit)
 
     @api.get("/files/details")
     def image_details():
