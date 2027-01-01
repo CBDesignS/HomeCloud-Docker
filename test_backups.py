@@ -551,3 +551,39 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.manage_bin("empty", snapshot=original["snapshot"], confirm="EMPTY").status_code, 409)
         self.assertEqual(self.manage_bin("empty", snapshot=limited["snapshot"], confirm="EMPTY").json["completed"], 1)
         self.assertEqual((child / ".homecloud-bin" / second).read_bytes(), b"extra")
+
+    def test_gallery_digest_permissions(self):
+        mobile = self.mobile_usage_fixture()
+        file = mobile / "Clip.mp4"
+        file.write_bytes(b"disposable video")
+        row = self.call("files?destination_id=photos", method="GET").json["files"][0]
+        query = dict(destination_id="photos", name=file.name, version=row["version"])
+        def checksum(**args):
+            return self.call("files/digest", method="GET", query_string={**query, **args})
+        self.assertEqual(checksum().json["sha256"], hashlib.sha256(file.read_bytes()).hexdigest())
+        self.assertEqual(checksum(folder="Private").status_code, 403)
+        self.assertEqual(checksum(name="../Clip.mp4").status_code, 400)
+        self.assertEqual(checksum(destination_id="private").status_code, 403)
+        file.write_bytes(b"updated")
+        self.assertEqual(checksum().status_code, 409)
+        self.assertEqual(file.read_bytes(), b"updated")
+
+    def test_gallery_invalid_location(self):
+        from PIL import Image
+        import io
+        mobile = self.mobile_usage_fixture()
+        tags = Image.Exif()
+        tags[34853] = {1: "N", 2: (95, 10, 10), 3: "E", 4: (3, 0, 0)}
+        tags[42033] = "private-serial"
+        image = mobile / "BadGPS.jpg"
+        Image.new("RGB", (30, 30)).save(image, exif=tags)
+        original = image.read_bytes()
+        row = self.call("files?destination_id=photos", method="GET").json["files"][0]
+        query = dict(destination_id="photos", name=image.name, version=row["version"], location="1")
+        result = self.call("files/details", method="GET", query_string=query)
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn("latitude", result.json)
+        self.assertNotIn(b"private-serial", result.data)
+        thumb = self.call("files/preview", method="GET", query_string=query)
+        self.assertFalse(Image.open(io.BytesIO(thumb.data)).getexif())
+        self.assertEqual(image.read_bytes(), original)

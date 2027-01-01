@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from io import BytesIO
 import json
+import hashlib
+import math
 import os
 from collections import OrderedDict
 from pathlib import Path
@@ -52,6 +54,28 @@ def anchored(root, path, create=False):
         yield fd
     finally:
         os.close(fd)
+
+
+def coordinates(tags):
+    # Only decimal coordinates, only when requested. Reject malformed GPS records.
+    try:
+        gps = tags.get_ifd(34853)
+
+        def axis(key, positive, negative, limit):
+            ref = gps[key]
+            if isinstance(ref, bytes):
+                ref = ref.decode("ascii")
+            deg, minutes, seconds = map(float, gps[key + 1])
+            if ref not in (positive, negative) or not (deg >= 0 and 0 <= minutes < 60 and 0 <= seconds < 60):
+                raise ValueError
+            value = deg + minutes / 60 + seconds / 3600
+            if not math.isfinite(value) or value > limit:
+                raise ValueError
+            return round(value if ref == positive else -value, 6)
+
+        return dict(latitude=axis(1, "N", "S", 90), longitude=axis(3, "E", "W", 180))
+    except (KeyError, TypeError, ValueError, ArithmeticError, OSError, SyntaxError, AttributeError):
+        return {}
 
 
 def version(info):
@@ -198,15 +222,27 @@ def register_browser(api, root, directory, safe_name, validate, permitted):
         return Response(stream_with_context(lines()), mimetype="application/x-ndjson",
                         headers={"Cache-Control": "no-store"})
 
+    @api.get("/files/digest")
+    def media_digest():
+        with opened(None) as (stream, _):
+            if kind(request.args["name"]) not in ("image", "video"):
+                abort(400)
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if version(os.fstat(stream.fileno())) != request.args["version"]:
+                abort(409)
+            return dict(version=request.args["version"], sha256=digest)
+
     @api.get("/files/details")
     def image_details():
         with opened("image") as (stream, _):
             try:
                 with Image.open(stream, formats=["JPEG", "PNG", "GIF", "WEBP", "BMP", "AVIF"]) as image:
                     result = dict(width=image.width, height=image.height, format=image.format)
-                    # Allowlist display fields only. Never send GPS, serial numbers or raw EXIF.
+                    # Never return raw EXIF or device serial numbers.
                     try:
                         tags = image.getexif()
+                        if request.args.get("location") == "1" and 34853 in tags:
+                            result.update(coordinates(tags))
                         extra = tags.get_ifd(34665) if 34665 in tags else {}
                         if tags.get(274) in (5, 6, 7, 8):
                             result.update(width=image.height, height=image.width)
