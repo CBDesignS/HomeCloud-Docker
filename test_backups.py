@@ -652,3 +652,33 @@ class BackupTests(unittest.TestCase):
         self.assertTrue(read("a"))
         with patch("browse.time.monotonic", return_value=10**12):
             self.assertFalse(read("a"))
+
+    def test_dashboard_totals(self):
+        file, ident = self.recovery_fixture()
+        url = "destinations?access=1&storage=1"
+        def folder(phone="one", extra="&overview=1"):
+            rows = self.call(url + extra, phone, method="GET").json["destinations"]
+            return next(row for row in rows if row["id"] == "photos")
+        self.assertNotIn("files", folder(extra="")["bin"])
+        self.assertNotIn("bin", folder("two"))
+        summary = folder()["bin"]
+        self.assertEqual((summary["files"], summary["bytes"]), (1, 3))
+        self.assertFalse(file.exists())
+        self.assertEqual(self.recovery_list()["bytes"], 3)
+
+    def test_dashboard_subfolder_scope(self):
+        folder = self.bin_fixture().parent / "Subfolder"
+        folder.mkdir()
+        (folder / "sample.jpg").write_bytes(b"sample")
+        listing = self.call("files?destination_id=photos&folder=Subfolder", method="GET").json
+        moved = self.call("bin/move", json=dict(destination_id="photos", name="Subfolder/sample.jpg",
+                                               version=listing["files"][0]["version"]))
+        self.assertIn("id", moved.json)
+        def visible_bytes():
+            url = "destinations?access=1&storage=1&overview=1"
+            rows = self.call(url, method="GET").json["destinations"]
+            return next(row["bin"]["bytes"] for row in rows if row["id"] == "photos")
+        self.assertEqual(visible_bytes(), 6)
+        self.phones["one"]["subfolders"] = []
+        self.save()
+        self.assertEqual(visible_bytes(), 0)

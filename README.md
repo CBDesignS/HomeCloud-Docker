@@ -2,7 +2,13 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.19 Public Beta · [Android v0.2.19](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.20 Public Beta · [Android v0.2.20](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Dashboard storage overview
+
+Android v0.2.20 can request recycle bin totals with the usual storage refresh. The authenticated destinations request adds `overview=1` alongside `access=1&storage=1`. Only readable destinations with file management permission include `bin.files` and `bin.bytes`. Counts exclude permanently removed files and respect subfolder permissions and separately configured roots. Missing totals mean unavailable.
+
+The overview reads the recycle index without listing media, opening the bin or triggering expiry. Sizes are logical bytes and may differ from space recovered. Volume capacity can repeat across destinations. Existing clients, settings and permissions are unchanged.
 
 ## Backup intelligence and performance
 
