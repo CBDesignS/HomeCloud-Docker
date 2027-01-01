@@ -682,3 +682,54 @@ class BackupTests(unittest.TestCase):
         self.phones["one"]["subfolders"] = []
         self.save()
         self.assertEqual(visible_bytes(), 0)
+
+    def copy_fixture(self):
+        from browse import version
+        one = self.bin_fixture()
+        two = one.parent / "Private" / "another.bin"
+        two.write_bytes(one.read_bytes())
+        self.phones["one"]["allowed"].append("private")
+        self.save()
+        def row(file, root):
+            return dict(name=file.name, version=version(file.stat()), destination_id=root, size=file.stat().st_size)
+        return one, two, row(one, "photos"), row(two, "private")
+
+    def test_copies_scoped_cache(self):
+        one, two, source, keep = self.copy_fixture()
+        def hashes(*rows, key="one"):
+            return self.call("files/copies", key, json=dict(files=rows))
+        results = hashes(source, keep).json["files"]
+        self.assertEqual(results[0]["sha256"], results[1]["sha256"])
+        self.assertTrue(all(row["cached"] for row in hashes(source, keep).json["files"]))
+        self.assertEqual(hashes(keep, key="two").status_code, 403)
+        self.assertEqual(hashes(dict(keep, destination_id="photos", name="Private/another.bin")).status_code, 403)
+        self.assertEqual(hashes(*([source]*65)).status_code, 400)
+        two.write_bytes(b"changed")
+        self.assertEqual(hashes(keep).status_code, 409)
+
+    def test_copies_protected_move(self):
+        one, two, source, keep = self.copy_fixture()
+        def move(row, retained):
+            return self.call("bin/duplicate", json=dict(row, keep=retained))
+        self.assertEqual(move(source, source).status_code, 409)
+        self.assertEqual(move(keep, source).status_code, 403)
+        self.assertEqual(self.call("bin/duplicate", json=source).status_code, 400)
+        self.assertEqual(move(source, dict(keep, version="old")).status_code, 409)
+        self.assertTrue(one.exists())
+        result = move(source, keep)
+        self.assertIn("id", result.json)
+        self.assertFalse(one.exists())
+        self.assertEqual(two.read_bytes(), b"new")
+        self.assertEqual(self.recovery_list()["bytes"], 3)
+        self.assertEqual(self.bin_action(result.json["id"]).status_code, 200)
+        self.assertEqual(one.read_bytes(), two.read_bytes())
+
+    def test_copies_different_content(self):
+        from browse import version
+        one, two, source, keep = self.copy_fixture()
+        two.write_bytes(b"old")
+        keep["version"] = version(two.stat())
+        result = self.call("bin/duplicate", json=dict(source, keep=keep))
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(one.read_bytes(), b"new")
+        self.assertEqual(two.read_bytes(), b"old")
