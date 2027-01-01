@@ -15,7 +15,7 @@ from werkzeug.exceptions import HTTPException
 from browse import anchored, version
 
 
-def register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body):
+def register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body, digests):
     location = config / "recycle.sqlite3"
 
     lock = threading.RLock()
@@ -94,7 +94,7 @@ def register_bin(app, load, api, root, config, directory, validate, permitted, r
             else:
                 yield vault / identifier
 
-    def fingerprint(path, expected=None):
+    def fingerprint(path, expected=None, scan=False):
         if not regular(path):
             abort(409)
         before = path.lstat()
@@ -106,14 +106,42 @@ def register_bin(app, load, api, root, config, directory, validate, permitted, r
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or version(info) != version(before):
                 abort(409)
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if scan:
+                digest = digests.read(stream, reuse=True)
+            else:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if version(path.lstat()) != version(before):
             abort(409)
         return before, digest
 
+    def reference(row):
+        if not isinstance(row, dict) or not isinstance(row.get("version"), str) or not row["version"]:
+            abort(400)
+        folder = directory(row.get("destination_id"))
+        validate(row.get("name"), True)
+        return resolve_file(folder, row["name"])
+
+    @api.post("/files/copies")
+    def copy_hashes():
+        request.max_content_length = 256 * 1024
+        rows = body().get("files")
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+            abort(400)
+        results = []
+        for row in rows:
+            path = reference(row)
+            info, (digest, cached) = fingerprint(path, row["version"], scan=True)
+            results.append(dict(version=version(info), sha256=digest, cached=cached))
+        return dict(files=results)
+
+    @api.post("/bin/duplicate")
+    @serialized
+    def recycle_duplicate():
+        return move_to_bin(duplicate=True)
+
     @api.post("/bin/move")
     @serialized
-    def move_to_bin():
+    def move_to_bin(duplicate=False):
         data = body()
         folder = grant(data.get("destination_id"))
         name = data.get("name")
@@ -122,6 +150,17 @@ def register_bin(app, load, api, root, config, directory, validate, permitted, r
             abort(400)
         source = resolve_file(folder, name)
         info, digest = fingerprint(source, data["version"])
+        if duplicate:
+            # Never rely on a cached hash or on the phone's comparison for a move.
+            keep = data.get("keep")
+            keeper = reference(keep)
+            other, exact = fingerprint(keeper, keep["version"])
+            if os.path.samestat(info, other) or digest != exact or info.st_size != other.st_size:
+                abort(409, "Choose two distinct identical files.")
+            # Restore the source scope for permissions, history and exclusions.
+            grant(data["destination_id"])
+            if version(keeper.lstat()) != keep["version"]:
+                abort(409)
         ident = uuid4().hex
         now = int(time.time())
         expires = now + g.retention * 86400

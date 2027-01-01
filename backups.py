@@ -82,7 +82,7 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                      if row["id"] in g.phone["allowed"]}
         if request.endpoint == "backup.destinations" and request.args.get("access") == "1":
             return
-        if request.endpoint in ("backup.media_digest", "backup.media_index", "backup.image_details", "backup.folders", "backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
+        if request.endpoint in ("backup.copy_hashes", "backup.media_digest", "backup.media_index", "backup.image_details", "backup.folders", "backup.verify", "backup.list_files", "backup.preview", "backup.video", "backup.original"):
             return
         g.activity = read()
         g.stats = g.activity["phones"].setdefault(g.key, {"rules": {}})
@@ -508,6 +508,6 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             reply["integrity"] = job["integrity"]
         return reply
 
-    excluded, bin_totals = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
+    excluded, bin_totals = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body, digests)
     register_browser(api, root, directory, safe_name, validate, permitted, digests)
     app.register_blueprint(api)

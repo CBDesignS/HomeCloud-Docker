@@ -2,7 +2,15 @@
 
 HomeCloud is a one-way photo and video backup service for Android phones and a Docker host on the same local network. You choose which folders to back up and where the files go. Originals stay in ordinary folders you can browse with your existing file manager.
 
-**v0.2.20 Public Beta · [Android v0.2.20](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+**v0.2.21 Public Beta · [Android v0.2.21](https://github.com/CBDesignS/HomeCloud-Android) · [MIT licence](LICENSE)**
+
+## Duplicate detection and storage optimisation
+
+Android v0.2.21 offers a manual scan across selected NAS folders. No scheduled scan or new volume is required. The phone groups nonempty files by size using the existing read-only folder index. The authenticated `POST /api/v1/files/copies` endpoint accepts up to 64 versioned file references per batch. The NAS computes SHA-256 and reuses unchanged entries in the worker's bounded, in-memory digest cache for up to 24 hours. Restarting clears this cache. The scan does not decode media or write to storage.
+
+`POST /api/v1/bin/duplicate` checks access to the selected file and the separate retained file, requires file management rights for the selected file, and freshly hashes both before moving one to its original folder's recycle bin. Stale versions, identical file identities, links, inaccessible paths and differing bytes block the move. Normal retention, exclusions, history and recovery apply. Batch moves are individual requests. Earlier successful moves remain in the bin if a later pair fails.
+
+Space estimates use logical sizes. Files continue to occupy storage in the bin. Large matches can occupy the server worker during hashing. Avoid editing files through other clients during cleanup and retain independent backups.
 
 ## Dashboard storage overview
 
