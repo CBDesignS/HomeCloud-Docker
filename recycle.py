@@ -330,4 +330,16 @@ def register_bin(app, load, api, root, config, directory, validate, permitted, r
                 except Exception:
                     app.logger.exception("Recycle bin cleanup deferred")
         threading.Thread(target=hourly, name="bin-expiry", daemon=True).start()
-    return excluded
+    def totals():
+        folder = root / g.row["path"]
+        files = size = 0
+        if location.exists():
+            with lock:
+                rows = db().execute("SELECT name,size FROM bin WHERE base=? AND gone=0", (g.row["path"],))
+                for row in rows:
+                    if permitted((folder / row["name"]).parent):
+                        files += 1
+                        size += row["size"]
+        return dict(files=files, bytes=size)
+
+    return excluded, totals

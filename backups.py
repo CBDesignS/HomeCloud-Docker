@@ -108,6 +108,12 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
                                            low=info.get("low", False), uploads=summary)
                 if key in g.phone.get("manage", []):
                     item["bin"] = dict(days=g.retention, purge=key in g.phone.get("purge", []))
+                    if detailed and request.args.get("overview") == "1" and info["readable"]:
+                        g.row = row
+                        try:
+                            item["bin"].update(bin_totals())
+                        except Exception:
+                            app.logger.exception("Recycle bin totals unavailable")
                 item["access"] = dict(readable=info["readable"], writable=info["writable"],
                                       subfolders=key in g.phone.get("subfolders", []))
             items.append(item)
@@ -502,6 +508,6 @@ def register_backups(app, root, config, load, authenticate, existing_folder, saf
             reply["integrity"] = job["integrity"]
         return reply
 
-    excluded = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
+    excluded, bin_totals = register_bin(app, load, api, root, config, directory, validate, permitted, resolve_file, regular, event, body)
     register_browser(api, root, directory, safe_name, validate, permitted, digests)
     app.register_blueprint(api)
